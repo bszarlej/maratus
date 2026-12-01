@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:maratus/maratus.dart';
 
 import 'enet_driver.dart';
+import 'enet_throttle.dart';
 
 const _headerSize = 10;
 const _maxUnreliableBytes = 1000;
@@ -16,6 +17,7 @@ void validateEnetOptions({
   required int maxConnections,
   required QueueLimits incomingLimits,
   required QueueLimits outgoingLimits,
+  EnetThrottle throttle = const EnetThrottle(),
   required Duration serviceInterval,
   required Duration connectTimeout,
   required Duration closeTimeout,
@@ -35,6 +37,7 @@ void validateEnetOptions({
       throw ArgumentError.value(limits, 'limits', 'must be positive');
     }
   }
+  validateEnetThrottle(throttle);
   for (final entry in {
     'serviceInterval': serviceInterval,
     'connectTimeout': connectTimeout,
@@ -42,6 +45,32 @@ void validateEnetOptions({
   }.entries) {
     if (entry.value <= Duration.zero) {
       throw ArgumentError.value(entry.value, entry.key, 'must be positive');
+    }
+  }
+}
+
+/// Throws an [ArgumentError] if [throttle] is outside ENet's ranges.
+void validateEnetThrottle(EnetThrottle throttle) {
+  final interval = throttle.interval;
+  if (interval.inMicroseconds % Duration.microsecondsPerMillisecond != 0 ||
+      interval.inMilliseconds < 1 ||
+      interval.inMilliseconds > 0xffffffff) {
+    throw ArgumentError.value(
+      interval,
+      'throttle.interval',
+      'must be 1..4294967295 whole milliseconds',
+    );
+  }
+  for (final (name, value) in [
+    ('throttle.acceleration', throttle.acceleration),
+    ('throttle.deceleration', throttle.deceleration),
+  ]) {
+    if (value < 0 || value > EnetThrottle.scale) {
+      throw ArgumentError.value(
+        value,
+        name,
+        'must be 0..${EnetThrottle.scale}',
+      );
     }
   }
 }
@@ -60,12 +89,15 @@ final class EnetPeerBase implements MultiplayerPeer {
     this.serviceInterval = const Duration(milliseconds: 2),
     this.connectTimeout = const Duration(seconds: 10),
     this.closeTimeout = const Duration(seconds: 2),
-  }) : _driver = driver {
+    EnetThrottle throttle = const EnetThrottle(),
+  }) : _driver = driver,
+       _throttle = throttle {
     validateEnetOptions(
       channelCount: channelCount,
       maxConnections: maxConnections,
       incomingLimits: incomingLimits,
       outgoingLimits: outgoingLimits,
+      throttle: throttle,
       serviceInterval: serviceInterval,
       connectTimeout: connectTimeout,
       closeTimeout: closeTimeout,
@@ -105,6 +137,20 @@ final class EnetPeerBase implements MultiplayerPeer {
 
   /// Maximum time allowed for draining a closing native connection.
   final Duration closeTimeout;
+
+  EnetThrottle _throttle;
+
+  /// The packet throttle for open and future connections.
+  ///
+  /// Invalid settings throw an [ArgumentError] and keep the current ones.
+  /// Assignments after [close] are ignored.
+  EnetThrottle get throttle => _throttle;
+  set throttle(EnetThrottle value) {
+    validateEnetThrottle(value);
+    if (_closed) return;
+    _throttle = value;
+    if (!_driverClosed) _driver.configureThrottle(value);
+  }
 
   final _events = Queue<PeerEvent>();
   final _connections = <int, _EnetConnection>{};

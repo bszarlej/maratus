@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'package:maratus/maratus.dart';
 
+import 'enet_throttle.dart';
+
 /// Internal boundary between the transport and the native ENet host.
 abstract interface class EnetDriver {
   /// The bound UDP port.
@@ -21,6 +23,9 @@ abstract interface class EnetDriver {
     DeliveryMode mode, {
     int? token,
   });
+
+  /// Applies [throttle] to established connections and later ones.
+  void configureThrottle(EnetThrottle throttle);
 
   /// Disconnects after queued packets have been sent.
   void disconnect(int peer);

@@ -90,9 +90,39 @@ the [delivery guide](https://pub.dev/packages/maratus#delivery).
 | `incomingLimits`, `outgoingLimits` | 1,024 messages and 4 MiB each | Per connection, configurable with `QueueLimits` |
 | Unreliable payload size | 1,000 bytes maximum | Applies to both unreliable modes |
 | `closeTimeout` | Two seconds | Bounds connection draining during shutdown |
+| `throttle` | ENet's defaults: 5 s interval, acceleration and deceleration of 2 | Interval of 1 ms or more; rates 0–32 |
 
 Ordering is independent across channels and delivery modes. Reliable payloads
 can exceed the unreliable limit, subject to the configured queue limits.
+
+### Throttling
+
+ENet drops outgoing unreliable messages with a probability that rises
+as round-trip times grow. Reliable messages are never throttled. Tune this per
+endpoint with `EnetThrottle`; the settings apply to messages this endpoint
+sends on each connection:
+
+```dart
+final peer = await EnetHost.bind(
+  throttle: const EnetThrottle(
+    interval: Duration(seconds: 1),
+    acceleration: 4,
+    deceleration: 8,
+  ),
+);
+```
+
+Acceleration and deceleration are fractions of `EnetThrottle.scale` (32), applied
+after each round-trip sample that is faster or noticeably slower than the
+previous interval's best. `EnetThrottle.disabled` keeps sending every unreliable
+message regardless of latency.
+
+Change the settings at any time by assigning `peer.throttle`. The new values
+apply to open connections immediately and to those that open later:
+
+```dart
+peer.throttle = EnetThrottle.disabled;
+```
 
 Queue overflow closes the affected connection with `CloseReason.overflow`.
 Incoming unreliable messages that do not fit are dropped instead. Reliable

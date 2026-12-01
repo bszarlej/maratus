@@ -7,6 +7,7 @@ import 'package:maratus/maratus.dart';
 import 'enet_driver.dart';
 import 'enet_driver_native.dart';
 import 'enet_peer_base.dart';
+import 'enet_throttle.dart';
 
 /// A native IPv4 ENet listener for a [MultiplayerSession] host.
 ///
@@ -31,6 +32,9 @@ final class EnetHost implements MultiplayerPeer {
   /// datagrams small.
   /// [maxConnections] includes unpolled lifecycle events.
   ///
+  /// [throttle] controls how ENet drops outgoing unreliable messages to each
+  /// client when round-trip times rise. Clients configure their own.
+  ///
   /// Closing allows native sends to drain for at most [closeTimeout]; [done]
   /// completes once the native host is released. Bind and resolution failures
   /// throw. This transport does not provide encryption or NAT traversal.
@@ -41,6 +45,7 @@ final class EnetHost implements MultiplayerPeer {
     int maxConnections = 64,
     QueueLimits incomingLimits = const QueueLimits(),
     QueueLimits outgoingLimits = const QueueLimits(),
+    EnetThrottle throttle = const EnetThrottle(),
     Duration closeTimeout = const Duration(seconds: 2),
   }) async {
     _validate(
@@ -51,6 +56,7 @@ final class EnetHost implements MultiplayerPeer {
       maxConnections: maxConnections,
       incomingLimits: incomingLimits,
       outgoingLimits: outgoingLimits,
+      throttle: throttle,
       closeTimeout: closeTimeout,
     );
     final resolved = await _resolve(address);
@@ -61,6 +67,7 @@ final class EnetHost implements MultiplayerPeer {
       channelCount: channelCount,
       incomingLimits: incomingLimits,
       outgoingLimits: outgoingLimits,
+      throttle: throttle,
     );
     final base = EnetPeerBase(
       driver: driver,
@@ -70,6 +77,7 @@ final class EnetHost implements MultiplayerPeer {
       incomingLimits: incomingLimits,
       outgoingLimits: outgoingLimits,
       closeTimeout: closeTimeout,
+      throttle: throttle,
     );
     return EnetHost._(base, address, driver.port);
   }
@@ -84,6 +92,14 @@ final class EnetHost implements MultiplayerPeer {
 
   /// Whether [close] has been called.
   bool get isClosed => _base.isClosed;
+
+  /// The packet throttle for messages this endpoint sends.
+  ///
+  /// Assigning applies to open connections immediately and to later ones.
+  /// Invalid settings throw an [ArgumentError] and keep the current ones;
+  /// assignments after [close] are ignored.
+  EnetThrottle get throttle => _base.throttle;
+  set throttle(EnetThrottle value) => _base.throttle = value;
 
   /// Completes after [close] releases the UDP socket and native resources.
   Future<void> get done => _base.done;
@@ -120,7 +136,8 @@ final class EnetClient implements MultiplayerPeer {
   ///
   /// Invalid arguments and native-host allocation failures throw immediately.
   /// [connectTimeout] includes address resolution. [channelCount] must match
-  /// the host and be 1..85. Queues and delivery modes follow [EnetHost.bind].
+  /// the host and be 1..85. Queues, delivery modes, and [throttle] follow
+  /// [EnetHost.bind]; [throttle] applies to messages sent to the host.
   /// Native code service continues without polling, but application events are
   /// delivered only through [poll]. [close] cancels pending connection work.
   factory EnetClient.connect(
@@ -129,6 +146,7 @@ final class EnetClient implements MultiplayerPeer {
     int channelCount = 1,
     QueueLimits incomingLimits = const QueueLimits(),
     QueueLimits outgoingLimits = const QueueLimits(),
+    EnetThrottle throttle = const EnetThrottle(),
     Duration connectTimeout = const Duration(seconds: 10),
     Duration closeTimeout = const Duration(seconds: 2),
   }) {
@@ -140,6 +158,7 @@ final class EnetClient implements MultiplayerPeer {
       maxConnections: 1,
       incomingLimits: incomingLimits,
       outgoingLimits: outgoingLimits,
+      throttle: throttle,
       connectTimeout: connectTimeout,
       closeTimeout: closeTimeout,
     );
@@ -150,6 +169,7 @@ final class EnetClient implements MultiplayerPeer {
       channelCount: channelCount,
       incomingLimits: incomingLimits,
       outgoingLimits: outgoingLimits,
+      throttle: throttle,
     );
     return EnetClient._(
       EnetPeerBase(
@@ -161,6 +181,7 @@ final class EnetClient implements MultiplayerPeer {
         outgoingLimits: outgoingLimits,
         connectTimeout: connectTimeout,
         closeTimeout: closeTimeout,
+        throttle: throttle,
       ),
       address,
       port,
@@ -177,6 +198,14 @@ final class EnetClient implements MultiplayerPeer {
 
   /// Whether [close] has been called.
   bool get isClosed => _base.isClosed;
+
+  /// The packet throttle for messages this endpoint sends.
+  ///
+  /// Assigning applies to open connections immediately and to later ones.
+  /// Invalid settings throw an [ArgumentError] and keep the current ones;
+  /// assignments after [close] are ignored.
+  EnetThrottle get throttle => _base.throttle;
+  set throttle(EnetThrottle value) => _base.throttle = value;
 
   /// Completes when this client's native host and timers have been released.
   Future<void> get done => _base.done;
@@ -201,6 +230,7 @@ EnetDriver _createDriver({
   required int channelCount,
   required QueueLimits incomingLimits,
   required QueueLimits outgoingLimits,
+  required EnetThrottle throttle,
 }) => createEnetDriver(
   address: address,
   port: port,
@@ -208,6 +238,7 @@ EnetDriver _createDriver({
   channelCount: channelCount * 3,
   maxPacketBytes: max(incomingLimits.maxBytes, outgoingLimits.maxBytes) + 10,
   maxWaitingBytes: incomingLimits.maxBytes + incomingLimits.maxMessages * 10,
+  throttle: throttle,
 );
 
 void _validate({
@@ -218,6 +249,7 @@ void _validate({
   required int maxConnections,
   required QueueLimits incomingLimits,
   required QueueLimits outgoingLimits,
+  required EnetThrottle throttle,
   Duration connectTimeout = const Duration(seconds: 10),
   required Duration closeTimeout,
 }) {
@@ -236,6 +268,7 @@ void _validate({
     maxConnections: maxConnections,
     incomingLimits: incomingLimits,
     outgoingLimits: outgoingLimits,
+    throttle: throttle,
     serviceInterval: const Duration(milliseconds: 2),
     connectTimeout: connectTimeout,
     closeTimeout: closeTimeout,

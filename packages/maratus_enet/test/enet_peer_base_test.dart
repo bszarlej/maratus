@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:maratus/maratus.dart';
 import 'package:maratus_enet/src/enet_driver.dart';
 import 'package:maratus_enet/src/enet_peer_base.dart';
+import 'package:maratus_enet/src/enet_throttle.dart';
 import 'package:test/test.dart';
 
 import 'support/fake_enet_driver.dart';
@@ -994,5 +995,25 @@ void main() {
     await h.peer.done;
     expect(h.peer.poll(), isNull);
     expect(h.driver.closeCalls, 1);
+  });
+
+  test('throttle changes reach the driver until the peer closes', () {
+    final h = harness();
+    expect(h.peer.throttle, const EnetThrottle());
+    h.peer.throttle = EnetThrottle.disabled;
+    expect(h.peer.throttle, EnetThrottle.disabled);
+    expect(h.driver.throttles, [EnetThrottle.disabled]);
+
+    expect(
+      () => h.peer.throttle = const EnetThrottle(deceleration: 33),
+      throwsArgumentError,
+    );
+    expect(h.peer.throttle, EnetThrottle.disabled);
+    expect(h.driver.throttles, hasLength(1));
+
+    h.peer.close();
+    h.peer.throttle = const EnetThrottle();
+    expect(h.peer.throttle, EnetThrottle.disabled);
+    expect(h.driver.throttles, hasLength(1));
   });
 }

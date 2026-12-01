@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:maratus/maratus.dart';
 import 'package:maratus_enet/src/enet_driver.dart';
+import 'package:maratus_enet/src/enet_throttle.dart';
 
 /// A native boundary controlled entirely by its test.
 final class FakeEnetDriver implements EnetDriver {
@@ -14,6 +15,9 @@ final class FakeEnetDriver implements EnetDriver {
 
   /// Connection attempts in their original order.
   final connections = <({String address, int port, int channelCount})>[];
+
+  /// Throttle settings applied after creation, in order.
+  final throttles = <EnetThrottle>[];
 
   /// Connections asked to drain and disconnect.
   final disconnected = <int>[];
@@ -83,6 +87,9 @@ final class FakeEnetDriver implements EnetDriver {
     );
     return true;
   }
+
+  @override
+  void configureThrottle(EnetThrottle throttle) => throttles.add(throttle);
 
   @override
   void disconnect(int peer) {

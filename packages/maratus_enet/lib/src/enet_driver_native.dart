@@ -5,6 +5,7 @@ import 'package:ffi/ffi.dart';
 import 'package:maratus/maratus.dart';
 
 import 'enet_driver.dart';
+import 'enet_throttle.dart';
 
 /// Creates an ENet host backed by the bundled native code asset.
 EnetDriver createEnetDriver({
@@ -14,6 +15,7 @@ EnetDriver createEnetDriver({
   required int channelCount,
   required int maxPacketBytes,
   required int maxWaitingBytes,
+  EnetThrottle throttle = const EnetThrottle(),
 }) {
   return using((arena) {
     final host = _create(
@@ -23,6 +25,9 @@ EnetDriver createEnetDriver({
       channelCount,
       maxPacketBytes,
       maxWaitingBytes,
+      throttle.interval.inMilliseconds,
+      throttle.acceleration,
+      throttle.deceleration,
     );
     if (host == nullptr) {
       throw StateError('ENet could not create the UDP host.');
@@ -123,6 +128,18 @@ final class _NativeEnetDriver implements EnetDriver, Finalizable {
   }
 
   @override
+  void configureThrottle(EnetThrottle throttle) {
+    if (_host == nullptr) return;
+    final accepted = _throttle(
+      _host,
+      throttle.interval.inMilliseconds,
+      throttle.acceleration,
+      throttle.deceleration,
+    );
+    if (accepted == 0) throw StateError('ENet rejected the throttle.');
+  }
+
+  @override
   void disconnect(int peer) {
     if (_host != nullptr) _disconnect(_host, peer);
   }
@@ -160,9 +177,19 @@ final class _NativeEvent extends Struct {
   external int length;
 }
 
-@Native<Pointer<Void> Function(Pointer<Utf8>, Uint16, Size, Size, Size, Size)>(
-  symbol: 'maratus_enet_create',
-)
+@Native<
+  Pointer<Void> Function(
+    Pointer<Utf8>,
+    Uint16,
+    Size,
+    Size,
+    Size,
+    Size,
+    Uint32,
+    Uint32,
+    Uint32,
+  )
+>(symbol: 'maratus_enet_create')
 external Pointer<Void> _create(
   Pointer<Utf8> address,
   int port,
@@ -170,6 +197,19 @@ external Pointer<Void> _create(
   int channelCount,
   int maxPacketBytes,
   int maxWaitingBytes,
+  int throttleInterval,
+  int throttleAcceleration,
+  int throttleDeceleration,
+);
+
+@Native<Int32 Function(Pointer<Void>, Uint32, Uint32, Uint32)>(
+  symbol: 'maratus_enet_throttle',
+)
+external int _throttle(
+  Pointer<Void> host,
+  int interval,
+  int acceleration,
+  int deceleration,
 );
 
 @Native<Uint16 Function(Pointer<Void>)>(symbol: 'maratus_enet_port')
