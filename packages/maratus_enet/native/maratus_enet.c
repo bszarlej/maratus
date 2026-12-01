@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "enet/enet.h"
+#include "enet/utility.h"
 
 /* ENet's timeout disconnects carry zero, unlike explicit graceful shutdown. */
 #define MARATUS_ENET_GRACEFUL 0x4d415201U
@@ -78,6 +79,29 @@ static void apply_throttle(MaratusEnetHost *host, ENetPeer *peer) {
   peer->packetThrottleDeceleration = host->throttle_deceleration;
 }
 
+/* Mirrors enet_protocol_handle_bandwidth_limit. ENet otherwise recomputes the
+ * reliable window only when the remote announces new limits, so a lowered
+ * outgoing limit would keep the larger window. */
+static void update_window(ENetHost *host, ENetPeer *peer) {
+  enet_uint32 limit;
+  if (peer->incomingBandwidth == 0 && host->outgoingBandwidth == 0) {
+    peer->windowSize = ENET_PROTOCOL_MAXIMUM_WINDOW_SIZE;
+    return;
+  }
+  if (peer->incomingBandwidth == 0 || host->outgoingBandwidth == 0) {
+    limit = ENET_MAX(peer->incomingBandwidth, host->outgoingBandwidth);
+  } else {
+    limit = ENET_MIN(peer->incomingBandwidth, host->outgoingBandwidth);
+  }
+  peer->windowSize =
+      (limit / ENET_PEER_WINDOW_SIZE_SCALE) * ENET_PROTOCOL_MINIMUM_WINDOW_SIZE;
+  if (peer->windowSize < ENET_PROTOCOL_MINIMUM_WINDOW_SIZE) {
+    peer->windowSize = ENET_PROTOCOL_MINIMUM_WINDOW_SIZE;
+  } else if (peer->windowSize > ENET_PROTOCOL_MAXIMUM_WINDOW_SIZE) {
+    peer->windowSize = ENET_PROTOCOL_MAXIMUM_WINDOW_SIZE;
+  }
+}
+
 static void discard_completions(MaratusEnetHost *host, uint64_t peer) {
   MaratusEnetCompletion **entry = &host->completed_first;
   MaratusEnetCompletion *previous = NULL;
@@ -98,7 +122,8 @@ MaratusEnetHost *maratus_enet_create(
     const char *address, uint16_t port, size_t max_connections,
     size_t channel_count, size_t max_packet_bytes, size_t max_waiting_bytes,
     uint32_t throttle_interval, uint32_t throttle_acceleration,
-    uint32_t throttle_deceleration) {
+    uint32_t throttle_deceleration, uint32_t incoming_bandwidth,
+    uint32_t outgoing_bandwidth) {
   MaratusEnetHost *host;
   ENetAddress bind_address;
   if (!max_connections || max_connections > ENET_PROTOCOL_MAXIMUM_PEER_ID ||
@@ -128,7 +153,8 @@ MaratusEnetHost *maratus_enet_create(
     return NULL;
   }
   host->host = enet_host_create(address ? &bind_address : NULL,
-                                max_connections, channel_count, 0, 0);
+                                max_connections, channel_count,
+                                incoming_bandwidth, outgoing_bandwidth);
   if (!host->host) {
     free(host->peer_ids);
     free(host);
@@ -160,6 +186,19 @@ int32_t maratus_enet_throttle(MaratusEnetHost *host, uint32_t interval,
     }
   }
   return 1;
+}
+
+void maratus_enet_bandwidth(MaratusEnetHost *host, uint32_t incoming,
+                            uint32_t outgoing) {
+  size_t i;
+  enet_host_bandwidth_limit(host->host, incoming, outgoing);
+  for (i = 0; i < host->host->peerCount; ++i) {
+    ENetPeer *peer = &host->host->peers[i];
+    if (peer->state == ENET_PEER_STATE_CONNECTED ||
+        peer->state == ENET_PEER_STATE_DISCONNECT_LATER) {
+      update_window(host->host, peer);
+    }
+  }
 }
 
 uint16_t maratus_enet_port(MaratusEnetHost *host) {

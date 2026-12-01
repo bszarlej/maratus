@@ -4,6 +4,7 @@ library;
 import 'dart:typed_data';
 
 import 'package:maratus/maratus.dart';
+import 'package:maratus_enet/src/enet_bandwidth.dart';
 import 'package:maratus_enet/src/enet_driver.dart';
 import 'package:maratus_enet/src/enet_driver_native.dart';
 import 'package:maratus_enet/src/enet_throttle.dart';
@@ -333,5 +334,34 @@ void main() {
       ),
       throwsStateError,
     );
+  });
+
+  test('bandwidth changes keep handshakes and connections working', () async {
+    final host = endpoint(bound: true);
+    final client = endpoint();
+    final clientId = client.driver.connect('127.0.0.1', host.driver.port, 3);
+    client.driver.limitBandwidth(const EnetBandwidth(outgoing: 1));
+    host.driver.limitBandwidth(const EnetBandwidth(incoming: 1));
+    await _until(
+      () =>
+          host.events.whereType<EnetDriverConnected>().isNotEmpty &&
+          client.events.whereType<EnetDriverConnected>().isNotEmpty,
+      [host, client],
+    );
+
+    client.driver.limitBandwidth(const EnetBandwidth(incoming: 1, outgoing: 1));
+    expect(
+      client.driver.send(clientId, 0, Uint8List(3000), DeliveryMode.reliable),
+      isTrue,
+    );
+    await _until(() => host.events.whereType<EnetDriverReceived>().isNotEmpty, [
+      host,
+      client,
+    ]);
+    expect(
+      host.events.whereType<EnetDriverReceived>().single.bytes,
+      hasLength(3000),
+    );
+    client.driver.limitBandwidth(EnetBandwidth.unlimited);
   });
 }

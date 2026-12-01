@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:maratus/maratus.dart';
 
+import 'enet_bandwidth.dart';
 import 'enet_driver.dart';
 import 'enet_throttle.dart';
 
@@ -18,6 +19,7 @@ void validateEnetOptions({
   required QueueLimits incomingLimits,
   required QueueLimits outgoingLimits,
   EnetThrottle throttle = const EnetThrottle(),
+  EnetBandwidth bandwidth = EnetBandwidth.unlimited,
   required Duration serviceInterval,
   required Duration connectTimeout,
   required Duration closeTimeout,
@@ -38,6 +40,7 @@ void validateEnetOptions({
     }
   }
   validateEnetThrottle(throttle);
+  validateEnetBandwidth(bandwidth);
   for (final entry in {
     'serviceInterval': serviceInterval,
     'connectTimeout': connectTimeout,
@@ -45,6 +48,18 @@ void validateEnetOptions({
   }.entries) {
     if (entry.value <= Duration.zero) {
       throw ArgumentError.value(entry.value, entry.key, 'must be positive');
+    }
+  }
+}
+
+/// Throws an [ArgumentError] if [bandwidth] is outside ENet's ranges.
+void validateEnetBandwidth(EnetBandwidth bandwidth) {
+  for (final (name, value) in [
+    ('bandwidth.incoming', bandwidth.incoming),
+    ('bandwidth.outgoing', bandwidth.outgoing),
+  ]) {
+    if (value != null && (value < 1 || value > 0xffffffff)) {
+      throw ArgumentError.value(value, name, 'must be 1..4294967295');
     }
   }
 }
@@ -90,14 +105,17 @@ final class EnetPeerBase implements MultiplayerPeer {
     this.connectTimeout = const Duration(seconds: 10),
     this.closeTimeout = const Duration(seconds: 2),
     EnetThrottle throttle = const EnetThrottle(),
+    EnetBandwidth bandwidth = EnetBandwidth.unlimited,
   }) : _driver = driver,
-       _throttle = throttle {
+       _throttle = throttle,
+       _bandwidth = bandwidth {
     validateEnetOptions(
       channelCount: channelCount,
       maxConnections: maxConnections,
       incomingLimits: incomingLimits,
       outgoingLimits: outgoingLimits,
       throttle: throttle,
+      bandwidth: bandwidth,
       serviceInterval: serviceInterval,
       connectTimeout: connectTimeout,
       closeTimeout: closeTimeout,
@@ -139,6 +157,7 @@ final class EnetPeerBase implements MultiplayerPeer {
   final Duration closeTimeout;
 
   EnetThrottle _throttle;
+  EnetBandwidth _bandwidth;
 
   /// The packet throttle for open and future connections.
   ///
@@ -150,6 +169,18 @@ final class EnetPeerBase implements MultiplayerPeer {
     if (_closed) return;
     _throttle = value;
     if (!_driverClosed) _driver.configureThrottle(value);
+  }
+
+  /// The bandwidth limits shared by all connections.
+  ///
+  /// Invalid limits throw an [ArgumentError] and keep the current ones.
+  /// Assignments after [close] are ignored.
+  EnetBandwidth get bandwidth => _bandwidth;
+  set bandwidth(EnetBandwidth value) {
+    validateEnetBandwidth(value);
+    if (_closed) return;
+    _bandwidth = value;
+    if (!_driverClosed) _driver.limitBandwidth(value);
   }
 
   final _events = Queue<PeerEvent>();

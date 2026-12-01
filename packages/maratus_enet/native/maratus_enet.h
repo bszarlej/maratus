@@ -26,10 +26,13 @@ MARATUS_ENET_API MaratusEnetHost *maratus_enet_create(
     const char *address, uint16_t port, size_t max_connections,
     size_t channel_count, size_t max_packet_bytes, size_t max_waiting_bytes,
     uint32_t throttle_interval, uint32_t throttle_acceleration,
-    uint32_t throttle_deceleration);
+    uint32_t throttle_deceleration, uint32_t incoming_bandwidth,
+    uint32_t outgoing_bandwidth);
 MARATUS_ENET_API int32_t maratus_enet_throttle(
     MaratusEnetHost *host, uint32_t interval, uint32_t acceleration,
     uint32_t deceleration);
+MARATUS_ENET_API void maratus_enet_bandwidth(
+    MaratusEnetHost *host, uint32_t incoming, uint32_t outgoing);
 MARATUS_ENET_API uint16_t maratus_enet_port(MaratusEnetHost *host);
 MARATUS_ENET_API uint64_t maratus_enet_connect(
     MaratusEnetHost *host, const char *address, uint16_t port,
