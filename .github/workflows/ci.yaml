@@ -69,9 +69,11 @@ jobs:
           git add --intent-to-add --all
           git diff --exit-code
 
+      # melos publish skips versions already on pub.dev, which is every
+      # version outside a release, so validate each package directly.
       - name: Validate packages for publishing
         if: matrix.current
-        run: dart run melos publish --no-private --dry-run --yes
+        run: dart run melos exec --no-private -- dart pub publish --dry-run
 
   dart-only:
     name: maratus on Dart ${{ matrix.sdk }}
