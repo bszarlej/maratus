@@ -32,6 +32,7 @@ void main() {
     QueueLimits outgoingLimits = const QueueLimits(),
     int maxConnections = 64,
     EnetThrottle throttle = const EnetThrottle(),
+    EnetBandwidth bandwidth = EnetBandwidth.unlimited,
   }) async {
     final peer = await EnetHost.bind(
       port: 0,
@@ -39,6 +40,7 @@ void main() {
       outgoingLimits: outgoingLimits,
       maxConnections: maxConnections,
       throttle: throttle,
+      bandwidth: bandwidth,
     );
     addTearDown(() async {
       peer.close();
@@ -51,12 +53,14 @@ void main() {
     EnetHost server, {
     int? channelCount,
     EnetThrottle throttle = const EnetThrottle(),
+    EnetBandwidth bandwidth = EnetBandwidth.unlimited,
   }) {
     final peer = EnetClient.connect(
       '127.0.0.1',
       port: server.port,
       channelCount: channelCount ?? server.capabilities.channelCount,
       throttle: throttle,
+      bandwidth: bandwidth,
     );
     addTearDown(() async {
       peer.close();
@@ -465,5 +469,78 @@ void main() {
     );
     expect((received! as MessageReceived).message, [3]);
     expect(connected.isOpen, isTrue);
+  });
+
+  test('invalid bandwidth limits fail before native allocation', () async {
+    for (final value in [0, -1, 0x100000000]) {
+      for (final bandwidth in [
+        EnetBandwidth(incoming: value),
+        EnetBandwidth(outgoing: value),
+      ]) {
+        expect(
+          () => EnetClient.connect('127.0.0.1', bandwidth: bandwidth),
+          throwsArgumentError,
+        );
+        await expectLater(
+          EnetHost.bind(bandwidth: bandwidth),
+          throwsArgumentError,
+        );
+      }
+    }
+  });
+
+  test('bandwidth-limited peers deliver reliable messages both ways', () async {
+    final server = await host(
+      bandwidth: const EnetBandwidth(incoming: 0xffffffff, outgoing: 1),
+    );
+    final joiner = client(
+      server,
+      bandwidth: const EnetBandwidth(incoming: 1, outgoing: 16 * 1024),
+    );
+    final (accepted, connected) = await connect(server, joiner);
+
+    // Even extreme limits must only slow reliable data, including payloads
+    // that ENet fragments, never stall it.
+    final large = Uint8List(4096)..fillRange(0, 4096, 7);
+    expect(accepted.send(large), isTrue);
+    expect(connected.send(Uint8List.fromList([2])), isTrue);
+    PeerEvent? toClient;
+    PeerEvent? toHost;
+    await _until(
+      () => toClient != null && toHost != null,
+      update: () {
+        toClient ??= joiner.poll();
+        toHost ??= server.poll();
+      },
+    );
+    expect((toClient! as MessageReceived).message, large);
+    expect((toHost! as MessageReceived).message, [2]);
+  });
+
+  test('bandwidth can change while connecting and while connected', () async {
+    final server = await host();
+    final joiner = client(server);
+    joiner.bandwidth = const EnetBandwidth(outgoing: 1);
+    final (accepted, connected) = await connect(server, joiner);
+    expect(joiner.bandwidth, const EnetBandwidth(outgoing: 1));
+
+    server.bandwidth = const EnetBandwidth(incoming: 1, outgoing: 1);
+    final large = Uint8List(4096)..fillRange(0, 4096, 9);
+    expect(connected.send(large), isTrue);
+    expect(accepted.send(Uint8List.fromList([4])), isTrue);
+    PeerEvent? toClient;
+    PeerEvent? toHost;
+    await _until(
+      () => toClient != null && toHost != null,
+      update: () {
+        toClient ??= joiner.poll();
+        toHost ??= server.poll();
+      },
+    );
+    expect((toHost! as MessageReceived).message, large);
+    expect((toClient! as MessageReceived).message, [4]);
+
+    server.bandwidth = EnetBandwidth.unlimited;
+    expect(server.bandwidth, EnetBandwidth.unlimited);
   });
 }

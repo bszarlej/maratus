@@ -91,6 +91,7 @@ the [delivery guide](https://pub.dev/packages/maratus#delivery).
 | Unreliable payload size | 1,000 bytes maximum | Applies to both unreliable modes |
 | `closeTimeout` | Two seconds | Bounds connection draining during shutdown |
 | `throttle` | ENet's defaults: 5 s interval, acceleration and deceleration of 2 | Interval of 1 ms or more; rates 0–32 |
+| `bandwidth` | `EnetBandwidth.unlimited` | Bytes per second, 1–4,294,967,295 in each direction |
 
 Ordering is independent across channels and delivery modes. Reliable payloads
 can exceed the unreliable limit, subject to the configured queue limits.
@@ -122,6 +123,31 @@ apply to open connections immediately and to those that open later:
 
 ```dart
 peer.throttle = EnetThrottle.disabled;
+```
+
+### Bandwidth limits
+
+By default, ENet sends as fast as the network allows. Set limits in bytes per
+second to stay within a known link or hosting budget:
+
+```dart
+final peer = await EnetHost.bind(
+  bandwidth: const EnetBandwidth(incoming: 256 * 1024, outgoing: 512 * 1024),
+);
+```
+
+`outgoing` caps this endpoint's total upload across all of its connections.
+Above it, ENet drops outgoing unreliable messages and slows reliable ones.
+`incoming` is advertised to the remote side: a host divides it among its
+connected clients, and each remote sends at most its share. Reliable messages
+are always delivered, only more slowly.
+
+Assign `peer.bandwidth` to change the limits at runtime. The outgoing limit
+applies within about a second; remotes learn a new incoming limit after about
+a second plus one round trip:
+
+```dart
+peer.bandwidth = EnetBandwidth.unlimited;
 ```
 
 Queue overflow closes the affected connection with `CloseReason.overflow`.

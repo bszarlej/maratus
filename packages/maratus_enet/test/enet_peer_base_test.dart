@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:maratus/maratus.dart';
+import 'package:maratus_enet/src/enet_bandwidth.dart';
 import 'package:maratus_enet/src/enet_driver.dart';
 import 'package:maratus_enet/src/enet_peer_base.dart';
 import 'package:maratus_enet/src/enet_throttle.dart';
@@ -1015,5 +1016,26 @@ void main() {
     h.peer.throttle = const EnetThrottle();
     expect(h.peer.throttle, EnetThrottle.disabled);
     expect(h.driver.throttles, hasLength(1));
+  });
+
+  test('bandwidth changes reach the driver until the peer closes', () {
+    final h = harness();
+    const limited = EnetBandwidth(incoming: 1024, outgoing: 2048);
+    expect(h.peer.bandwidth, EnetBandwidth.unlimited);
+    h.peer.bandwidth = limited;
+    expect(h.peer.bandwidth, limited);
+    expect(h.driver.bandwidths, [limited]);
+
+    expect(
+      () => h.peer.bandwidth = const EnetBandwidth(outgoing: 0),
+      throwsArgumentError,
+    );
+    expect(h.peer.bandwidth, limited);
+    expect(h.driver.bandwidths, hasLength(1));
+
+    h.peer.close();
+    h.peer.bandwidth = EnetBandwidth.unlimited;
+    expect(h.peer.bandwidth, limited);
+    expect(h.driver.bandwidths, hasLength(1));
   });
 }

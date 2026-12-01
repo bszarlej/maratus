@@ -2,6 +2,7 @@ import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:maratus/maratus.dart';
+import 'package:maratus_enet/src/enet_bandwidth.dart';
 import 'package:maratus_enet/src/enet_driver.dart';
 import 'package:maratus_enet/src/enet_throttle.dart';
 
@@ -18,6 +19,9 @@ final class FakeEnetDriver implements EnetDriver {
 
   /// Throttle settings applied after creation, in order.
   final throttles = <EnetThrottle>[];
+
+  /// Bandwidth limits applied after creation, in order.
+  final bandwidths = <EnetBandwidth>[];
 
   /// Connections asked to drain and disconnect.
   final disconnected = <int>[];
@@ -90,6 +94,9 @@ final class FakeEnetDriver implements EnetDriver {
 
   @override
   void configureThrottle(EnetThrottle throttle) => throttles.add(throttle);
+
+  @override
+  void limitBandwidth(EnetBandwidth bandwidth) => bandwidths.add(bandwidth);
 
   @override
   void disconnect(int peer) {

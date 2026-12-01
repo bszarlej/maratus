@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:maratus/maratus.dart';
 
+import 'enet_bandwidth.dart';
 import 'enet_driver.dart';
 import 'enet_throttle.dart';
 
@@ -16,6 +17,7 @@ EnetDriver createEnetDriver({
   required int maxPacketBytes,
   required int maxWaitingBytes,
   EnetThrottle throttle = const EnetThrottle(),
+  EnetBandwidth bandwidth = EnetBandwidth.unlimited,
 }) {
   return using((arena) {
     final host = _create(
@@ -28,6 +30,8 @@ EnetDriver createEnetDriver({
       throttle.interval.inMilliseconds,
       throttle.acceleration,
       throttle.deceleration,
+      bandwidth.incoming ?? 0,
+      bandwidth.outgoing ?? 0,
     );
     if (host == nullptr) {
       throw StateError('ENet could not create the UDP host.');
@@ -140,6 +144,13 @@ final class _NativeEnetDriver implements EnetDriver, Finalizable {
   }
 
   @override
+  void limitBandwidth(EnetBandwidth bandwidth) {
+    if (_host != nullptr) {
+      _bandwidth(_host, bandwidth.incoming ?? 0, bandwidth.outgoing ?? 0);
+    }
+  }
+
+  @override
   void disconnect(int peer) {
     if (_host != nullptr) _disconnect(_host, peer);
   }
@@ -188,6 +199,8 @@ final class _NativeEvent extends Struct {
     Uint32,
     Uint32,
     Uint32,
+    Uint32,
+    Uint32,
   )
 >(symbol: 'maratus_enet_create')
 external Pointer<Void> _create(
@@ -200,7 +213,14 @@ external Pointer<Void> _create(
   int throttleInterval,
   int throttleAcceleration,
   int throttleDeceleration,
+  int incomingBandwidth,
+  int outgoingBandwidth,
 );
+
+@Native<Void Function(Pointer<Void>, Uint32, Uint32)>(
+  symbol: 'maratus_enet_bandwidth',
+)
+external void _bandwidth(Pointer<Void> host, int incoming, int outgoing);
 
 @Native<Int32 Function(Pointer<Void>, Uint32, Uint32, Uint32)>(
   symbol: 'maratus_enet_throttle',

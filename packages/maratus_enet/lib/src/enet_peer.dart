@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:maratus/maratus.dart';
 
+import 'enet_bandwidth.dart';
 import 'enet_driver.dart';
 import 'enet_driver_native.dart';
 import 'enet_peer_base.dart';
@@ -35,6 +36,9 @@ final class EnetHost implements MultiplayerPeer {
   /// [throttle] controls how ENet drops outgoing unreliable messages to each
   /// client when round-trip times rise. Clients configure their own.
   ///
+  /// [bandwidth] limits this host's total upload and the share each client may
+  /// send to it; see [EnetBandwidth]. Both settings can change at runtime.
+  ///
   /// Closing allows native sends to drain for at most [closeTimeout]; [done]
   /// completes once the native host is released. Bind and resolution failures
   /// throw. This transport does not provide encryption or NAT traversal.
@@ -46,6 +50,7 @@ final class EnetHost implements MultiplayerPeer {
     QueueLimits incomingLimits = const QueueLimits(),
     QueueLimits outgoingLimits = const QueueLimits(),
     EnetThrottle throttle = const EnetThrottle(),
+    EnetBandwidth bandwidth = EnetBandwidth.unlimited,
     Duration closeTimeout = const Duration(seconds: 2),
   }) async {
     _validate(
@@ -57,6 +62,7 @@ final class EnetHost implements MultiplayerPeer {
       incomingLimits: incomingLimits,
       outgoingLimits: outgoingLimits,
       throttle: throttle,
+      bandwidth: bandwidth,
       closeTimeout: closeTimeout,
     );
     final resolved = await _resolve(address);
@@ -68,6 +74,7 @@ final class EnetHost implements MultiplayerPeer {
       incomingLimits: incomingLimits,
       outgoingLimits: outgoingLimits,
       throttle: throttle,
+      bandwidth: bandwidth,
     );
     final base = EnetPeerBase(
       driver: driver,
@@ -78,6 +85,7 @@ final class EnetHost implements MultiplayerPeer {
       outgoingLimits: outgoingLimits,
       closeTimeout: closeTimeout,
       throttle: throttle,
+      bandwidth: bandwidth,
     );
     return EnetHost._(base, address, driver.port);
   }
@@ -100,6 +108,15 @@ final class EnetHost implements MultiplayerPeer {
   /// assignments after [close] are ignored.
   EnetThrottle get throttle => _base.throttle;
   set throttle(EnetThrottle value) => _base.throttle = value;
+
+  /// The bandwidth limits for this endpoint; see [EnetBandwidth].
+  ///
+  /// Assigning applies to open connections and to later ones. Remotes learn a
+  /// new incoming limit within about a second. Invalid limits throw an
+  /// [ArgumentError] and keep the current ones; assignments after [close] are
+  /// ignored.
+  EnetBandwidth get bandwidth => _base.bandwidth;
+  set bandwidth(EnetBandwidth value) => _base.bandwidth = value;
 
   /// Completes after [close] releases the UDP socket and native resources.
   Future<void> get done => _base.done;
@@ -136,8 +153,9 @@ final class EnetClient implements MultiplayerPeer {
   ///
   /// Invalid arguments and native-host allocation failures throw immediately.
   /// [connectTimeout] includes address resolution. [channelCount] must match
-  /// the host and be 1..85. Queues, delivery modes, and [throttle] follow
-  /// [EnetHost.bind]; [throttle] applies to messages sent to the host.
+  /// the host and be 1..85. Queues, delivery modes, [throttle], and
+  /// [bandwidth] follow [EnetHost.bind]; [throttle] applies to messages sent to
+  /// the host.
   /// Native code service continues without polling, but application events are
   /// delivered only through [poll]. [close] cancels pending connection work.
   factory EnetClient.connect(
@@ -147,6 +165,7 @@ final class EnetClient implements MultiplayerPeer {
     QueueLimits incomingLimits = const QueueLimits(),
     QueueLimits outgoingLimits = const QueueLimits(),
     EnetThrottle throttle = const EnetThrottle(),
+    EnetBandwidth bandwidth = EnetBandwidth.unlimited,
     Duration connectTimeout = const Duration(seconds: 10),
     Duration closeTimeout = const Duration(seconds: 2),
   }) {
@@ -159,6 +178,7 @@ final class EnetClient implements MultiplayerPeer {
       incomingLimits: incomingLimits,
       outgoingLimits: outgoingLimits,
       throttle: throttle,
+      bandwidth: bandwidth,
       connectTimeout: connectTimeout,
       closeTimeout: closeTimeout,
     );
@@ -170,6 +190,7 @@ final class EnetClient implements MultiplayerPeer {
       incomingLimits: incomingLimits,
       outgoingLimits: outgoingLimits,
       throttle: throttle,
+      bandwidth: bandwidth,
     );
     return EnetClient._(
       EnetPeerBase(
@@ -182,6 +203,7 @@ final class EnetClient implements MultiplayerPeer {
         connectTimeout: connectTimeout,
         closeTimeout: closeTimeout,
         throttle: throttle,
+        bandwidth: bandwidth,
       ),
       address,
       port,
@@ -207,6 +229,15 @@ final class EnetClient implements MultiplayerPeer {
   EnetThrottle get throttle => _base.throttle;
   set throttle(EnetThrottle value) => _base.throttle = value;
 
+  /// The bandwidth limits for this endpoint; see [EnetBandwidth].
+  ///
+  /// Assigning applies to open connections and to later ones. Remotes learn a
+  /// new incoming limit within about a second. Invalid limits throw an
+  /// [ArgumentError] and keep the current ones; assignments after [close] are
+  /// ignored.
+  EnetBandwidth get bandwidth => _base.bandwidth;
+  set bandwidth(EnetBandwidth value) => _base.bandwidth = value;
+
   /// Completes when this client's native host and timers have been released.
   Future<void> get done => _base.done;
 
@@ -231,6 +262,7 @@ EnetDriver _createDriver({
   required QueueLimits incomingLimits,
   required QueueLimits outgoingLimits,
   required EnetThrottle throttle,
+  required EnetBandwidth bandwidth,
 }) => createEnetDriver(
   address: address,
   port: port,
@@ -239,6 +271,7 @@ EnetDriver _createDriver({
   maxPacketBytes: max(incomingLimits.maxBytes, outgoingLimits.maxBytes) + 10,
   maxWaitingBytes: incomingLimits.maxBytes + incomingLimits.maxMessages * 10,
   throttle: throttle,
+  bandwidth: bandwidth,
 );
 
 void _validate({
@@ -250,6 +283,7 @@ void _validate({
   required QueueLimits incomingLimits,
   required QueueLimits outgoingLimits,
   required EnetThrottle throttle,
+  required EnetBandwidth bandwidth,
   Duration connectTimeout = const Duration(seconds: 10),
   required Duration closeTimeout,
 }) {
@@ -269,6 +303,7 @@ void _validate({
     incomingLimits: incomingLimits,
     outgoingLimits: outgoingLimits,
     throttle: throttle,
+    bandwidth: bandwidth,
     serviceInterval: const Duration(milliseconds: 2),
     connectTimeout: connectTimeout,
     closeTimeout: closeTimeout,
