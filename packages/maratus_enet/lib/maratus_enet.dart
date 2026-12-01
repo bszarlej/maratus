@@ -2,3 +2,4 @@
 library;
 
 export 'src/enet_peer.dart';
+export 'src/enet_throttle.dart';

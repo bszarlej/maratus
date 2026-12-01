@@ -23,6 +23,9 @@ struct MaratusEnetHost {
   ENetPacket *received;
   MaratusEnetCompletion *completed_first;
   MaratusEnetCompletion *completed_last;
+  enet_uint32 throttle_interval;
+  enet_uint32 throttle_acceleration;
+  enet_uint32 throttle_deceleration;
   int destroying;
 };
 
@@ -60,6 +63,21 @@ static void ENET_CALLBACK packet_released(ENetPacket *packet) {
   host->completed_last = completion;
 }
 
+static int valid_throttle(uint32_t interval, uint32_t acceleration,
+                          uint32_t deceleration) {
+  return interval && acceleration <= ENET_PEER_PACKET_THROTTLE_SCALE &&
+         deceleration <= ENET_PEER_PACKET_THROTTLE_SCALE;
+}
+
+/* The handshake requires both ends to share the connecting client's settings.
+ * Assign them only after it, and only locally: enet_peer_throttle_configure
+ * would also overwrite the remote's. */
+static void apply_throttle(MaratusEnetHost *host, ENetPeer *peer) {
+  peer->packetThrottleInterval = host->throttle_interval;
+  peer->packetThrottleAcceleration = host->throttle_acceleration;
+  peer->packetThrottleDeceleration = host->throttle_deceleration;
+}
+
 static void discard_completions(MaratusEnetHost *host, uint64_t peer) {
   MaratusEnetCompletion **entry = &host->completed_first;
   MaratusEnetCompletion *previous = NULL;
@@ -78,12 +96,16 @@ static void discard_completions(MaratusEnetHost *host, uint64_t peer) {
 
 MaratusEnetHost *maratus_enet_create(
     const char *address, uint16_t port, size_t max_connections,
-    size_t channel_count, size_t max_packet_bytes, size_t max_waiting_bytes) {
+    size_t channel_count, size_t max_packet_bytes, size_t max_waiting_bytes,
+    uint32_t throttle_interval, uint32_t throttle_acceleration,
+    uint32_t throttle_deceleration) {
   MaratusEnetHost *host;
   ENetAddress bind_address;
   if (!max_connections || max_connections > ENET_PROTOCOL_MAXIMUM_PEER_ID ||
       !channel_count || channel_count > ENET_PROTOCOL_MAXIMUM_CHANNEL_COUNT ||
-      !max_packet_bytes || !max_waiting_bytes) {
+      !max_packet_bytes || !max_waiting_bytes ||
+      !valid_throttle(throttle_interval, throttle_acceleration,
+                      throttle_deceleration)) {
     return NULL;
   }
   memset(&bind_address, 0, sizeof(bind_address));
@@ -115,7 +137,29 @@ MaratusEnetHost *maratus_enet_create(
   }
   host->host->maximumPacketSize = max_packet_bytes;
   host->host->maximumWaitingData = max_waiting_bytes;
+  host->throttle_interval = throttle_interval;
+  host->throttle_acceleration = throttle_acceleration;
+  host->throttle_deceleration = throttle_deceleration;
   return host;
+}
+
+int32_t maratus_enet_throttle(MaratusEnetHost *host, uint32_t interval,
+                              uint32_t acceleration, uint32_t deceleration) {
+  size_t i;
+  if (!valid_throttle(interval, acceleration, deceleration)) return 0;
+  host->throttle_interval = interval;
+  host->throttle_acceleration = acceleration;
+  host->throttle_deceleration = deceleration;
+  /* Earlier states still have a handshake to verify; their connect event
+   * applies the settings once it completes. */
+  for (i = 0; i < host->host->peerCount; ++i) {
+    ENetPeer *peer = &host->host->peers[i];
+    if (peer->state == ENET_PEER_STATE_CONNECTED ||
+        peer->state == ENET_PEER_STATE_DISCONNECT_LATER) {
+      apply_throttle(host, peer);
+    }
+  }
+  return 1;
 }
 
 uint16_t maratus_enet_port(MaratusEnetHost *host) {
@@ -180,6 +224,7 @@ const MaratusEnetEvent *maratus_enet_poll(MaratusEnetHost *host) {
       host->event.type = -1;
       return &host->event;
     }
+    apply_throttle(host, event.peer);
     host->event.type = 1;
     host->event.peer = host->peer_ids[slot];
     host->event.channel = (int32_t)event.peer->channelCount;

@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:maratus/maratus.dart';
 import 'package:maratus_enet/src/enet_driver.dart';
 import 'package:maratus_enet/src/enet_driver_native.dart';
+import 'package:maratus_enet/src/enet_throttle.dart';
 import 'package:test/test.dart';
 
 final class _Endpoint {
@@ -281,4 +282,56 @@ void main() {
       expect(host.events.whereType<EnetDriverSent>().single.peer, accepted);
     },
   );
+
+  test('native host creation rejects throttles outside ENet ranges', () {
+    for (final throttle in const [
+      EnetThrottle(interval: Duration.zero),
+      EnetThrottle(acceleration: EnetThrottle.scale + 1),
+      EnetThrottle(deceleration: EnetThrottle.scale + 1),
+    ]) {
+      expect(
+        () => createEnetDriver(
+          address: null,
+          port: 0,
+          maxConnections: 1,
+          channelCount: 3,
+          maxPacketBytes: 4096,
+          maxWaitingBytes: 16384,
+          throttle: throttle,
+        ),
+        throwsStateError,
+      );
+    }
+  });
+
+  test('throttle changes keep handshakes and connections working', () async {
+    final host = endpoint(bound: true);
+    final client = endpoint();
+    // A connecting peer must keep the values its handshake verifies.
+    final clientId = client.driver.connect('127.0.0.1', host.driver.port, 3);
+    client.driver.configureThrottle(EnetThrottle.disabled);
+    host.driver.configureThrottle(const EnetThrottle(acceleration: 8));
+    await _until(
+      () =>
+          host.events.whereType<EnetDriverConnected>().isNotEmpty &&
+          client.events.whereType<EnetDriverConnected>().isNotEmpty,
+      [host, client],
+    );
+
+    client.driver.configureThrottle(const EnetThrottle(deceleration: 32));
+    expect(
+      client.driver.send(clientId, 0, Uint8List(1), DeliveryMode.reliable),
+      isTrue,
+    );
+    await _until(() => host.events.whereType<EnetDriverReceived>().isNotEmpty, [
+      host,
+      client,
+    ]);
+    expect(
+      () => client.driver.configureThrottle(
+        const EnetThrottle(interval: Duration.zero),
+      ),
+      throwsStateError,
+    );
+  });
 }

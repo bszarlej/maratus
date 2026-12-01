@@ -31,12 +31,14 @@ void main() {
     int channelCount = 1,
     QueueLimits outgoingLimits = const QueueLimits(),
     int maxConnections = 64,
+    EnetThrottle throttle = const EnetThrottle(),
   }) async {
     final peer = await EnetHost.bind(
       port: 0,
       channelCount: channelCount,
       outgoingLimits: outgoingLimits,
       maxConnections: maxConnections,
+      throttle: throttle,
     );
     addTearDown(() async {
       peer.close();
@@ -45,11 +47,16 @@ void main() {
     return peer;
   }
 
-  EnetClient client(EnetHost server, {int? channelCount}) {
+  EnetClient client(
+    EnetHost server, {
+    int? channelCount,
+    EnetThrottle throttle = const EnetThrottle(),
+  }) {
     final peer = EnetClient.connect(
       '127.0.0.1',
       port: server.port,
       channelCount: channelCount ?? server.capabilities.channelCount,
+      throttle: throttle,
     );
     addTearDown(() async {
       peer.close();
@@ -398,5 +405,65 @@ void main() {
       throwsArgumentError,
     );
     await expectLater(EnetHost.bind(maxConnections: 0), throwsArgumentError);
+    for (final throttle in const [
+      EnetThrottle(interval: Duration.zero),
+      EnetThrottle(interval: Duration(microseconds: 1500)),
+      EnetThrottle(interval: Duration(milliseconds: 0x100000000)),
+      EnetThrottle(acceleration: -1),
+      EnetThrottle(acceleration: EnetThrottle.scale + 1),
+      EnetThrottle(deceleration: -1),
+      EnetThrottle(deceleration: EnetThrottle.scale + 1),
+    ]) {
+      expect(
+        () => EnetClient.connect('127.0.0.1', throttle: throttle),
+        throwsArgumentError,
+      );
+      await expectLater(EnetHost.bind(throttle: throttle), throwsArgumentError);
+    }
+  });
+
+  test('peers with different throttle settings connect and exchange', () async {
+    final server = await host(
+      throttle: const EnetThrottle(
+        interval: Duration(milliseconds: 1),
+        acceleration: EnetThrottle.scale,
+        deceleration: EnetThrottle.scale,
+      ),
+    );
+    final joiner = client(server, throttle: EnetThrottle.disabled);
+    final (accepted, connected) = await connect(server, joiner);
+
+    expect(accepted.send(Uint8List.fromList([1])), isTrue);
+    expect(connected.send(Uint8List.fromList([2])), isTrue);
+    PeerEvent? toClient;
+    PeerEvent? toHost;
+    await _until(
+      () => toClient != null && toHost != null,
+      update: () {
+        toClient ??= joiner.poll();
+        toHost ??= server.poll();
+      },
+    );
+    expect((toClient! as MessageReceived).message, [1]);
+    expect((toHost! as MessageReceived).message, [2]);
+    expect(accepted.isOpen && connected.isOpen, isTrue);
+  });
+
+  test('throttle can change while connecting and while connected', () async {
+    final server = await host();
+    final joiner = client(server);
+    joiner.throttle = EnetThrottle.disabled;
+    final (accepted, connected) = await connect(server, joiner);
+    expect(joiner.throttle, EnetThrottle.disabled);
+
+    server.throttle = const EnetThrottle(interval: Duration(milliseconds: 1));
+    expect(accepted.send(Uint8List.fromList([3])), isTrue);
+    PeerEvent? received;
+    await _until(
+      () => received != null,
+      update: () => received ??= joiner.poll(),
+    );
+    expect((received! as MessageReceived).message, [3]);
+    expect(connected.isOpen, isTrue);
   });
 }
