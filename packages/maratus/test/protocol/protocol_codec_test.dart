@@ -20,7 +20,8 @@ const _fixtures = {
   'hello with request':
       '{"v":1,"k":"hello","g":0,"r":0,'
       '"b":{"f":"$_fingerprint","j":{"name":"Ada","roles":["player"]}}}',
-  'welcome': '{"v":1,"k":"welcome","g":5,"r":12,"b":{"p":2,"e":3735928559}}',
+  'welcome':
+      '{"v":1,"k":"welcome","g":5,"r":12,"b":{"p":2,"e":3735928559,"t":1500}}',
   'synced': '{"v":1,"k":"synced","g":5,"r":12,"b":{}}',
   'ready': '{"v":1,"k":"ready","g":5,"r":12,"b":{}}',
   'goodbye': '{"v":1,"k":"goodbye","g":5,"r":0,"b":{"c":"kicked"}}',
@@ -30,7 +31,7 @@ const _fixtures = {
   'not admitting goodbye':
       '{"v":1,"k":"goodbye","g":0,"r":0,"b":{"c":"not_admitting"}}',
   'ping': '{"v":1,"k":"ping","g":5,"r":0,"b":{"n":3}}',
-  'pong': '{"v":1,"k":"pong","g":5,"r":0,"b":{"n":3}}',
+  'pong': '{"v":1,"k":"pong","g":5,"r":0,"b":{"n":3,"t":2500}}',
   'peer joined': '{"v":1,"k":"peer_joined","g":5,"r":11,"b":{"p":3}}',
   'peer ready': '{"v":1,"k":"peer_ready","g":5,"r":12,"b":{"p":3}}',
   'peer left': '{"v":1,"k":"peer_left","g":5,"r":13,"b":{"p":3,"c":"kicked"}}',
@@ -102,7 +103,11 @@ final _envelopes = {
     ),
   ),
   'welcome': const MessageEnvelope(
-    WelcomeMessage(peer: PeerId(2), epoch: 3735928559),
+    WelcomeMessage(
+      peer: PeerId(2),
+      epoch: 3735928559,
+      time: Duration(microseconds: 1500),
+    ),
     generation: 5,
     revision: 12,
   ),
@@ -119,7 +124,10 @@ final _envelopes = {
     GoodbyeMessage(GoodbyeReason.notAdmitting),
   ),
   'ping': const MessageEnvelope(PingMessage(3), generation: 5),
-  'pong': const MessageEnvelope(PongMessage(3), generation: 5),
+  'pong': const MessageEnvelope(
+    PongMessage(3, time: Duration(microseconds: 2500)),
+    generation: 5,
+  ),
   'peer joined': const MessageEnvelope(
     PeerJoinedMessage(peer: PeerId(3)),
     generation: 5,
@@ -697,16 +705,20 @@ final _invalidInputs = <_InvalidInput>[
       ProtocolErrorCode.invalidValue,
       path: ['b', 't'],
     ),
-  for (final kind in ['ping', 'pong']) ...[
+  // A pong also carries the answering peer's time.
+  for (final (kind, time, timeOnly) in [
+    ('ping', '', '{}'),
+    ('pong', ',"t":1', '{"t":1}'),
+  ]) ...[
     _invalid(
       'a $kind without a sequence',
-      '{"v":1,"k":"$kind","g":5,"r":0,"b":{}}',
+      '{"v":1,"k":"$kind","g":5,"r":0,"b":$timeOnly}',
       ProtocolErrorCode.invalidValue,
       path: ['b'],
     ),
     _invalid(
       'a $kind with an unexpected key',
-      '{"v":1,"k":"$kind","g":5,"r":0,"b":{"n":3,"t":1}}',
+      '{"v":1,"k":"$kind","g":5,"r":0,"b":{"n":3$time,"m":1}}',
       ProtocolErrorCode.invalidValue,
       path: ['b'],
     ),
@@ -717,11 +729,41 @@ final _invalidInputs = <_InvalidInput>[
     ])
       _invalid(
         'a $description $kind sequence',
-        '{"v":1,"k":"$kind","g":5,"r":0,"b":{"n":$sequence}}',
+        '{"v":1,"k":"$kind","g":5,"r":0,"b":{"n":$sequence$time}}',
         ProtocolErrorCode.invalidValue,
         path: ['b', 'n'],
       ),
   ],
+  _invalid(
+    'a pong without a time',
+    '{"v":1,"k":"pong","g":5,"r":0,"b":{"n":3}}',
+    ProtocolErrorCode.invalidValue,
+    path: ['b'],
+  ),
+  for (final (description, time) in [
+    ('negative', '-1'),
+    ('fractional', '1.5'),
+    ('web-unsafe', '9007199254740992'),
+  ]) ...[
+    _invalid(
+      'a $description pong time',
+      '{"v":1,"k":"pong","g":5,"r":0,"b":{"n":3,"t":$time}}',
+      ProtocolErrorCode.invalidValue,
+      path: ['b', 't'],
+    ),
+    _invalid(
+      'a $description welcome time',
+      '{"v":1,"k":"welcome","g":5,"r":0,"b":{"p":2,"e":7,"t":$time}}',
+      ProtocolErrorCode.invalidValue,
+      path: ['b', 't'],
+    ),
+  ],
+  _invalid(
+    'a welcome without a time',
+    '{"v":1,"k":"welcome","g":5,"r":0,"b":{"p":2,"e":7}}',
+    ProtocolErrorCode.invalidValue,
+    path: ['b'],
+  ),
   for (final kind in ['peer_joined', 'peer_ready']) ...[
     _invalid(
       'a $kind message without a peer',
@@ -862,13 +904,13 @@ final _invalidInputs = <_InvalidInput>[
   ),
   _invalid(
     "a welcome that assigns the host's peer ID",
-    '{"v":1,"k":"welcome","g":5,"r":0,"b":{"p":1,"e":7}}',
+    '{"v":1,"k":"welcome","g":5,"r":0,"b":{"p":1,"e":7,"t":0}}',
     ProtocolErrorCode.invalidValue,
     path: ['b', 'p'],
   ),
   _invalid(
     'a zero epoch',
-    '{"v":1,"k":"welcome","g":5,"r":0,"b":{"p":2,"e":0}}',
+    '{"v":1,"k":"welcome","g":5,"r":0,"b":{"p":2,"e":0,"t":0}}',
     ProtocolErrorCode.invalidValue,
     path: ['b', 'e'],
   ),
@@ -1058,7 +1100,8 @@ void main() {
         welcome.message,
         isA<WelcomeMessage>()
             .having((m) => m.peer, 'peer', const PeerId(2))
-            .having((m) => m.epoch, 'epoch', 3735928559),
+            .having((m) => m.epoch, 'epoch', 3735928559)
+            .having((m) => m.time, 'time', const Duration(microseconds: 1500)),
       );
       expect(
         goodbye.message,
@@ -1465,6 +1508,28 @@ void main() {
       }
     });
 
+    test('decodes clock times, including the largest safe one', () {
+      for (final time in [
+        Duration.zero,
+        const Duration(seconds: 3),
+        const Duration(microseconds: IntCodec.maxSafe),
+      ]) {
+        final pong = codec.decode(
+          codec.encode(MessageEnvelope(PongMessage(1, time: time))),
+        );
+        final welcome = codec.decode(
+          codec.encode(
+            MessageEnvelope(
+              WelcomeMessage(peer: const PeerId(2), epoch: 7, time: time),
+            ),
+          ),
+        );
+
+        expect((pong.message as PongMessage).time, time);
+        expect((welcome.message as WelcomeMessage).time, time);
+      }
+    });
+
     for (final input in _invalidInputs) {
       test('rejects ${input.reason}', () {
         expect(
@@ -1741,6 +1806,15 @@ void main() {
       for (final sequence in [-1, IntCodec.maxSafe + 1]) {
         expectRejected(PingMessage(sequence));
         expectRejected(PongMessage(sequence));
+      }
+      for (final time in [
+        const Duration(microseconds: -1),
+        const Duration(microseconds: IntCodec.maxSafe + 1),
+      ]) {
+        expectRejected(PongMessage(1, time: time));
+        expectRejected(
+          WelcomeMessage(peer: const PeerId(2), epoch: 7, time: time),
+        );
       }
     });
 

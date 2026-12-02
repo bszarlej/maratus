@@ -95,6 +95,9 @@ final class PeerDiagnostics {
 /// over when it hosts or joins again.
 final class SessionDiagnostics {
   const SessionDiagnostics._({
+    required this.hostTime,
+    required this.hostTimeError,
+    required this.hostClockRate,
     required this.entities,
     required this.replicatedEntities,
     required this.attachments,
@@ -113,6 +116,20 @@ final class SessionDiagnostics {
     required this.coalescedStates,
     required this.peers,
   });
+
+  /// The time on the host's clock, as [MultiplayerSession.hostTime] gives
+  /// it: on a client, an estimate.
+  final Duration? hostTime;
+
+  /// How far [hostTime] may be from the host's actual time, as
+  /// [MultiplayerSession.hostTimeError] gives it.
+  final Duration? hostTimeError;
+
+  /// How fast the host's clock runs relative to this session's, as a client
+  /// estimates it from the answers to its pings: below one if this
+  /// session's clock runs fast. One on a host, and `null` while [hostTime]
+  /// is.
+  final double? hostClockRate;
 
   /// The live entities of the registry, static and replicated.
   final int entities;

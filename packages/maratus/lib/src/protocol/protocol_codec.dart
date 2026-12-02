@@ -26,12 +26,14 @@ import 'wire_codec.dart';
 /// - `r`: the [MessageEnvelope.revision].
 /// - `b`: the message body. Hello bodies hold the schema fingerprint `f`
 ///   and optionally a join request `j`, welcome bodies the client's peer ID
-///   `p` and the epoch `e`, and goodbye bodies the reason code `c` and
-///   optionally a detail `m`; synced and ready bodies are empty. Ping and
-///   pong bodies hold the ping's sequence `n`. Membership bodies hold the
-///   client's peer ID `p`, and departures add the reason code `c`. The
-///   other bodies hold the entity ID `e`: spawn bodies add the spawn type
-///   `t`, construction data `d`, owner `o`, authority `a`, optionally a
+///   `p`, the epoch `e`, and the host's clock time `t`, in microseconds, and
+///   goodbye bodies the reason code `c` and optionally a detail `m`; synced
+///   and ready bodies are empty. Ping and pong bodies hold the ping's
+///   sequence `n`, and pong bodies add the answering peer's clock time `t`,
+///   in microseconds. Membership bodies hold the client's peer ID `p`, and
+///   departures add the reason code `c`. The other bodies hold the entity
+///   ID `e`: spawn bodies add the spawn type `t`, construction data `d`,
+///   owner `o`, authority `a`, optionally a
 ///   parent entity `p`, and `s`, which is `true` in a record that shows an
 ///   existing entity; authority bodies add the new authority `a`, and
 ///   ownership bodies the new owner `o` and, optionally, the new authority
@@ -205,9 +207,10 @@ final class ProtocolCodec {
           'f': _fingerprintCodec.encode(fingerprint),
           'j': ?request,
         },
-        WelcomeMessage(:final peer, :final epoch) => {
+        WelcomeMessage(:final peer, :final epoch, :final time) => {
           'p': _clientCodec.encode(peer.value),
           'e': _epochCodec.encode(epoch),
+          't': _checkCounter(time.inMicroseconds, 'time'),
         },
         SyncedMessage() || ReadyMessage() => const {},
         GoodbyeMessage(:final reason, :final detail) => {
@@ -216,6 +219,8 @@ final class ProtocolCodec {
         },
         PingMessage(:final sequence) || PongMessage(:final sequence) => {
           'n': _checkCounter(sequence, 'sequence'),
+          if (message case PongMessage(:final time))
+            't': _checkCounter(time.inMicroseconds, 'time'),
         },
         PeerJoinedMessage(:final peer) ||
         PeerReadyMessage(:final peer) => {'p': _clientCodec.encode(peer.value)},
@@ -339,10 +344,11 @@ final class ProtocolCodec {
           request: hasRequest ? body['j'] : null,
         );
       case MessageKind.welcome:
-        final body = WireObject(value, const {'p', 'e'});
+        final body = WireObject(value, const {'p', 'e', 't'});
         return WelcomeMessage(
           peer: PeerId(body.read('p', _clientCodec)),
           epoch: body.read('e', _epochCodec),
+          time: Duration(microseconds: body.read('t', _counterCodec)),
         );
       case MessageKind.synced:
         WireObject(value, const {});
@@ -374,8 +380,11 @@ final class ProtocolCodec {
         final body = WireObject(value, const {'n'});
         return PingMessage(body.read('n', _counterCodec));
       case MessageKind.pong:
-        final body = WireObject(value, const {'n'});
-        return PongMessage(body.read('n', _counterCodec));
+        final body = WireObject(value, const {'n', 't'});
+        return PongMessage(
+          body.read('n', _counterCodec),
+          time: Duration(microseconds: body.read('t', _counterCodec)),
+        );
       case MessageKind.peerJoined:
         final body = WireObject(value, const {'p'});
         return PeerJoinedMessage(peer: PeerId(body.read('p', _clientCodec)));

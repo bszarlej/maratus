@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:maratus/maratus.dart';
@@ -11,6 +12,22 @@ const _latency = Duration(milliseconds: 100);
 List<SessionEvent> _drain(MultiplayerSession session) => [
   for (var event = session.poll(); event != null; event = session.poll()) event,
 ];
+
+/// A clock that runs at [rate] times the speed of [_base], from [offset].
+final class _DriftingClock implements MonotonicClock {
+  _DriftingClock(this._base, this.rate, {this.offset = Duration.zero});
+
+  final ManualClock _base;
+  final double rate;
+  final Duration offset;
+
+  @override
+  Duration get now => offset + _base.now * rate;
+
+  @override
+  Timer schedule(Duration delay, void Function() callback) =>
+      _base.schedule(delay * (1 / rate), callback);
+}
 
 /// Moves one unit per tick in the direction of the input.
 double _walk(double position, int input) => position + input;
@@ -162,11 +179,17 @@ final class _Harness {
   /// reported.
   final reported = <MultiplayerSession, List<int?>>{};
 
-  MultiplayerSession _session() {
+  /// How fast each session's clock runs relative to the host's, if not at
+  /// the same speed.
+  final _rates = <MultiplayerSession, double>{};
+
+  MultiplayerSession _session({double rate = 1}) {
     late final MultiplayerSession session;
     session = MultiplayerSession(
       schema: schema.schema,
-      clock: clock,
+      clock: rate == 1
+          ? clock
+          : _DriftingClock(clock, rate, offset: const Duration(seconds: 3)),
       stateBackpressure: backpressure,
       onMessage: (sender, envelope) => (reported[session] ??= []).add(
         (envelope.message as StateMessage).inputSequence,
@@ -174,6 +197,7 @@ final class _Harness {
     );
     addTearDown(session.close);
     sessions.add(session);
+    _rates[session] = rate;
     session.bindSpawn(
       schema.mover,
       onSpawn: (context) => (_movers[session] ??= {})[context.entity.id] =
@@ -182,9 +206,10 @@ final class _Harness {
     return session;
   }
 
-  /// Joins a new client and runs frames until it is ready.
-  MultiplayerSession join() {
-    final session = _session()..join(network.connect());
+  /// Joins a new client, whose clock runs at [rate] times the speed of the
+  /// host's, and runs frames until it is ready.
+  MultiplayerSession join({double rate = 1}) {
+    final session = _session(rate: rate)..join(network.connect());
     until(() => session.state == SessionState.ready);
     return session;
   }
@@ -231,7 +256,8 @@ final class _Harness {
 
   /// Runs one frame of [elapsed]: the clock advances, every session that is
   /// not [stalled] updates, each owner that drives its mover advances its
-  /// prediction, and every session captures state.
+  /// prediction by the time that passed on its clock, and every session
+  /// captures state.
   void frame([
     Duration elapsed = _tick,
     Set<MultiplayerSession> stalled = const {},
@@ -246,7 +272,7 @@ final class _Harness {
     for (final session in sessions) {
       for (final mover in [...?_movers[session]?.values]) {
         if (mover.drives && mover.owns && !mover.prediction.isDisposed) {
-          mover.prediction.advance(mover.input, elapsed);
+          mover.prediction.advance(mover.input, elapsed * _rates[session]!);
         }
       }
     }
@@ -657,6 +683,41 @@ void main() {
       expect(prediction.state, 0);
       expect(prediction.pendingInputs, 0);
     });
+  });
+
+  group('an owner whose clock drifts', () {
+    for (final (description, rate) in [('fast', 1.1), ('slow', 0.9)]) {
+      test('runs $description and keeps pace with the host', () {
+        final harness = _Harness(latency: _latency);
+        final owner = harness.join(rate: rate);
+        final observer = harness.join();
+        final entity = harness.spawn(owner.localPeer!);
+        final mine = harness.mover(owner, entity);
+        final hosted = harness.mover(harness.host, entity);
+        final seen = harness.mover(observer, entity);
+        // The owner learns the rate of the host's clock from its pings.
+        harness.frames(60);
+
+        mine
+          ..input = 1
+          ..drives = true;
+        final waiting = <int>[];
+        final behind = <double>[];
+        for (var i = 0; i < 200; i++) {
+          harness.frame();
+          waiting.add(hosted.prediction.pendingInputs);
+          behind.add(mine.prediction.state - seen.prediction.state);
+        }
+
+        // The owner's inputs do not wait on the host, so the observer sees
+        // the entity a round trip behind the owner: four ticks of latency,
+        // and one until the host's next update.
+        expect(waiting.skip(20).reduce(max), lessThanOrEqualTo(1));
+        expect(behind.skip(20).reduce(max), lessThanOrEqualTo(5));
+        // The owner ticked once per tick of the host's clock.
+        expect(mine.prediction.state, closeTo(200, 2));
+      });
+    }
   });
 
   group('the host', () {

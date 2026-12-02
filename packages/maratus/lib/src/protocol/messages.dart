@@ -131,8 +131,12 @@ final class HelloMessage extends ProtocolMessage {
 /// baseline that follows.
 final class WelcomeMessage extends ProtocolMessage {
   /// Creates a message that admits a client as [peer] into the session
-  /// identified by [epoch].
-  const WelcomeMessage({required this.peer, required this.epoch});
+  /// identified by [epoch], sent at [time] on the host's clock.
+  const WelcomeMessage({
+    required this.peer,
+    required this.epoch,
+    this.time = Duration.zero,
+  });
 
   /// The ID that the host assigned to the client.
   final PeerId peer;
@@ -140,6 +144,10 @@ final class WelcomeMessage extends ProtocolMessage {
   /// Identifies the host's session. A host that starts a new session
   /// chooses a new epoch.
   final int epoch;
+
+  /// The time on the host's monotonic clock when it welcomed the client,
+  /// which gives the client a first estimate of the host's clock.
+  final Duration time;
 
   @override
   MessageKind get kind => MessageKind.welcome;
@@ -235,11 +243,18 @@ final class PingMessage extends ProtocolMessage {
 
 /// Answers a [PingMessage].
 final class PongMessage extends ProtocolMessage {
-  /// Creates the answer to the ping with [sequence].
-  const PongMessage(this.sequence);
+  /// Creates the answer to the ping with [sequence], sent at [time] on the
+  /// answering peer's clock.
+  const PongMessage(this.sequence, {this.time = Duration.zero});
 
   /// The sequence of the ping that this pong answers.
   final int sequence;
+
+  /// The time on the answering peer's monotonic clock when it answered.
+  ///
+  /// It falls within the round trip of the ping, so a client estimates the
+  /// host's clock from the host's answers.
+  final Duration time;
 
   @override
   MessageKind get kind => MessageKind.pong;

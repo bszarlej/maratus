@@ -117,6 +117,10 @@ final class Predictor<S, I> {
   Duration _time = Duration.zero;
   Duration _accumulated = Duration.zero;
 
+  /// The session's time and the host's when [advance] last paced its
+  /// ticks, if it did.
+  ({Duration local, Duration host})? _pacedAt;
+
   /// The authoritative state and the input it includes that the owner last
   /// reconciled with.
   ({Uint8List bytes, int input})? _reconciled;
@@ -206,6 +210,15 @@ final class Predictor<S, I> {
   /// none: the blending between ticks and out of corrections follows the
   /// time that it receives.
   ///
+  /// While the host is the authority, the owner ticks at the pace of the
+  /// host's clock rather than its own: once its session estimates the
+  /// host's time, it scales [elapsed] by how far
+  /// [MultiplayerSession.hostTime] advanced relative to the session's clock
+  /// since the previous call. An owner whose clock runs fast or slow then
+  /// sends inputs as fast as the host applies them, and as its estimate
+  /// converges, the inputs it sent stay within its error of the host's
+  /// time. [elapsed] is expected to follow the session's clock.
+  ///
   /// Runs one step for each whole tick of the [InputStream.tick] that the
   /// elapsed time completes, with [input] for each, covering at most a
   /// quarter of a second per call so that a long frame does not cause a
@@ -234,6 +247,7 @@ final class Predictor<S, I> {
     }
     if (role == _PredictionRole.following) return presented;
     final encoded = _inputs._encodeInput(this, input);
+    if (role == _PredictionRole.predicting) elapsed = _pace(elapsed);
     _time += elapsed;
     final tick = this.input.tick.inMicroseconds;
     final total = _accumulated.inMicroseconds + elapsed.inMicroseconds;
@@ -251,6 +265,28 @@ final class Predictor<S, I> {
     }
     _finishCorrection();
     return presented;
+  }
+
+  /// Converts [elapsed] on this peer's clock to the host's, by how far the
+  /// estimate of the host's time advanced relative to this peer's clock
+  /// since the previous call.
+  Duration _pace(Duration elapsed) {
+    final session = _inputs.session;
+    final host = session.hostTime;
+    final local = session._clock.now;
+    final previous = _pacedAt;
+    if (host == null) {
+      _pacedAt = null;
+      return elapsed;
+    }
+    if (previous == null) {
+      _pacedAt = (local: local, host: host);
+      return elapsed;
+    }
+    final span = (local - previous.local).inMicroseconds;
+    if (span <= 0) return elapsed;
+    _pacedAt = (local: local, host: host);
+    return elapsed * ((host - previous.host).inMicroseconds / span);
   }
 
   /// Runs one frame of [elapsed] on this peer, and returns the state to
