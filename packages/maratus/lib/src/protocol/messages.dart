@@ -60,7 +60,13 @@ enum MessageKind {
   ownership('ownership'),
 
   /// An [OwnershipAckMessage].
-  ownershipAck('ownership_ack');
+  ownershipAck('ownership_ack'),
+
+  /// A [PeerSuspendedMessage].
+  peerSuspended('peer_suspended'),
+
+  /// A [PeerResumedMessage].
+  peerResumed('peer_resumed');
 
   const MessageKind(this.code);
 
@@ -107,8 +113,9 @@ sealed class ProtocolMessage {
 /// Starts the handshake: a client asks the host to accept its connection.
 final class HelloMessage extends ProtocolMessage {
   /// Creates a message that presents the [fingerprint] of the client's
-  /// schema and, optionally, its join [request].
-  const HelloMessage({required this.fingerprint, this.request});
+  /// schema and, optionally, its join [request] and the peer it asks to
+  /// [resume].
+  const HelloMessage({required this.fingerprint, this.request, this.resume});
 
   /// The fingerprint of the client's schema, which must match the host's.
   final String fingerprint;
@@ -119,6 +126,13 @@ final class HelloMessage extends ProtocolMessage {
   /// match, the host decodes the request with the join request codec of its
   /// schema, which is then also the client's.
   final Object? request;
+
+  /// The peer that the client was, and the resume token that the host gave
+  /// it, if the client asks to resume that peer; otherwise `null`.
+  ///
+  /// If the host does not resume the peer, it decides the [request] as for
+  /// any other client.
+  final ({PeerId peer, String token})? resume;
 
   @override
   MessageKind get kind => MessageKind.hello;
@@ -131,11 +145,13 @@ final class HelloMessage extends ProtocolMessage {
 /// baseline that follows.
 final class WelcomeMessage extends ProtocolMessage {
   /// Creates a message that admits a client as [peer] into the session
-  /// identified by [epoch], sent at [time] on the host's clock.
+  /// identified by [epoch], sent at [time] on the host's clock, with the
+  /// [resumeToken] that lets it resume [peer].
   const WelcomeMessage({
     required this.peer,
     required this.epoch,
     this.time = Duration.zero,
+    this.resumeToken,
   });
 
   /// The ID that the host assigned to the client.
@@ -148,6 +164,12 @@ final class WelcomeMessage extends ProtocolMessage {
   /// The time on the host's monotonic clock when it welcomed the client,
   /// which gives the client a first estimate of the host's clock.
   final Duration time;
+
+  /// The secret that the client presents to resume [peer] after losing its
+  /// connection, or `null` if the host does not resume clients.
+  ///
+  /// The host gives the client a new token each time it welcomes it.
+  final String? resumeToken;
 
   @override
   MessageKind get kind => MessageKind.welcome;
@@ -267,8 +289,9 @@ final class PongMessage extends ProtocolMessage {
 ///
 /// Only the host sends membership messages, as replicated changes ordered by
 /// their revision. A client's baseline announces each client that joined
-/// before it, followed by a [PeerReadyMessage] for those that are ready.
-/// A client is never told about itself.
+/// before it, followed by a [PeerReadyMessage] for those that are ready and
+/// a [PeerSuspendedMessage] for those that are suspended. A client is never
+/// told about itself.
 final class PeerJoinedMessage extends ProtocolMessage {
   /// Creates a message announcing that [peer] joined.
   const PeerJoinedMessage({required this.peer});
@@ -306,6 +329,36 @@ final class PeerLeftMessage extends ProtocolMessage {
 
   @override
   MessageKind get kind => MessageKind.peerLeft;
+}
+
+/// Tells a client that the host lost its connection to another client,
+/// which keeps its place in the session while the host waits for it to
+/// resume.
+final class PeerSuspendedMessage extends ProtocolMessage {
+  /// Creates a message announcing that [peer] was suspended for [reason].
+  const PeerSuspendedMessage({required this.peer, required this.reason});
+
+  /// The client that was suspended.
+  final PeerId peer;
+
+  /// Why the host lost the client's connection.
+  final DepartureReason reason;
+
+  @override
+  MessageKind get kind => MessageKind.peerSuspended;
+}
+
+/// Tells a client that another client, which was suspended, resumed and
+/// takes part in gameplay again.
+final class PeerResumedMessage extends ProtocolMessage {
+  /// Creates a message announcing that [peer] resumed.
+  const PeerResumedMessage({required this.peer});
+
+  /// The client that resumed.
+  final PeerId peer;
+
+  @override
+  MessageKind get kind => MessageKind.peerResumed;
 }
 
 /// Why a client left the session, as a [PeerLeftMessage] states it to the

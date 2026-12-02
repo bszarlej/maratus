@@ -14,14 +14,23 @@ import 'protocol_test_utils.dart';
 const _fingerprint =
     '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
+/// A resume token, as a host gives it in a welcome message.
+const _token = 'fedcba9876543210fedcba9876543210';
+
 /// Encoded messages of each kind, written against the test schema.
 const _fixtures = {
   'hello': '{"v":1,"k":"hello","g":0,"r":0,"b":{"f":"$_fingerprint"}}',
   'hello with request':
       '{"v":1,"k":"hello","g":0,"r":0,'
       '"b":{"f":"$_fingerprint","j":{"name":"Ada","roles":["player"]}}}',
+  'resuming hello':
+      '{"v":1,"k":"hello","g":0,"r":0,'
+      '"b":{"f":"$_fingerprint","p":2,"r":"$_token"}}',
   'welcome':
       '{"v":1,"k":"welcome","g":5,"r":12,"b":{"p":2,"e":3735928559,"t":1500}}',
+  'welcome with a resume token':
+      '{"v":1,"k":"welcome","g":5,"r":12,'
+      '"b":{"p":2,"e":3735928559,"t":1500,"r":"$_token"}}',
   'synced': '{"v":1,"k":"synced","g":5,"r":12,"b":{}}',
   'ready': '{"v":1,"k":"ready","g":5,"r":12,"b":{}}',
   'goodbye': '{"v":1,"k":"goodbye","g":5,"r":0,"b":{"c":"kicked"}}',
@@ -35,6 +44,9 @@ const _fixtures = {
   'peer joined': '{"v":1,"k":"peer_joined","g":5,"r":11,"b":{"p":3}}',
   'peer ready': '{"v":1,"k":"peer_ready","g":5,"r":12,"b":{"p":3}}',
   'peer left': '{"v":1,"k":"peer_left","g":5,"r":13,"b":{"p":3,"c":"kicked"}}',
+  'peer suspended':
+      '{"v":1,"k":"peer_suspended","g":5,"r":14,"b":{"p":3,"c":"timeout"}}',
+  'peer resumed': '{"v":1,"k":"peer_resumed","g":5,"r":15,"b":{"p":3}}',
   'spawn':
       '{"v":1,"k":"spawn","g":0,"r":0,'
       '"b":{"e":7,"t":"player","d":"Ada","o":2,"a":1}}',
@@ -102,11 +114,27 @@ final _envelopes = {
       },
     ),
   ),
+  'resuming hello': const MessageEnvelope(
+    HelloMessage(
+      fingerprint: _fingerprint,
+      resume: (peer: PeerId(2), token: _token),
+    ),
+  ),
   'welcome': const MessageEnvelope(
     WelcomeMessage(
       peer: PeerId(2),
       epoch: 3735928559,
       time: Duration(microseconds: 1500),
+    ),
+    generation: 5,
+    revision: 12,
+  ),
+  'welcome with a resume token': const MessageEnvelope(
+    WelcomeMessage(
+      peer: PeerId(2),
+      epoch: 3735928559,
+      time: Duration(microseconds: 1500),
+      resumeToken: _token,
     ),
     generation: 5,
     revision: 12,
@@ -142,6 +170,16 @@ final _envelopes = {
     PeerLeftMessage(peer: PeerId(3), reason: DepartureReason.kicked),
     generation: 5,
     revision: 13,
+  ),
+  'peer suspended': const MessageEnvelope(
+    PeerSuspendedMessage(peer: PeerId(3), reason: DepartureReason.timeout),
+    generation: 5,
+    revision: 14,
+  ),
+  'peer resumed': const MessageEnvelope(
+    PeerResumedMessage(peer: PeerId(3)),
+    generation: 5,
+    revision: 15,
   ),
   'spawn': const MessageEnvelope(
     SpawnMessage(
@@ -764,7 +802,38 @@ final _invalidInputs = <_InvalidInput>[
     ProtocolErrorCode.invalidValue,
     path: ['b'],
   ),
-  for (final kind in ['peer_joined', 'peer_ready']) ...[
+  _invalid(
+    'a welcome with an overlong resume token',
+    '{"v":1,"k":"welcome","g":5,"r":0,'
+        '"b":{"p":2,"e":7,"t":0,"r":"${'a' * 65}"}}',
+    ProtocolErrorCode.limitExceeded,
+    path: ['b', 'r'],
+  ),
+  for (final (description, resume) in [
+    ('a peer', '"p":2'),
+    ('a token', '"r":"$_token"'),
+  ])
+    _invalid(
+      'a hello that resumes with only $description',
+      '{"v":1,"k":"hello","g":0,"r":0,"b":{"f":"$_fingerprint",$resume}}',
+      ProtocolErrorCode.invalidValue,
+      path: ['b'],
+    ),
+  _invalid(
+    "a hello that resumes the host's peer ID",
+    '{"v":1,"k":"hello","g":0,"r":0,'
+        '"b":{"f":"$_fingerprint","p":1,"r":"$_token"}}',
+    ProtocolErrorCode.invalidValue,
+    path: ['b', 'p'],
+  ),
+  _invalid(
+    'a hello whose resume token is not a string',
+    '{"v":1,"k":"hello","g":0,"r":0,'
+        '"b":{"f":"$_fingerprint","p":2,"r":7}}',
+    ProtocolErrorCode.invalidValue,
+    path: ['b', 'r'],
+  ),
+  for (final kind in ['peer_joined', 'peer_ready', 'peer_resumed']) ...[
     _invalid(
       'a $kind message without a peer',
       '{"v":1,"k":"$kind","g":5,"r":11,"b":{}}',
@@ -778,7 +847,13 @@ final _invalidInputs = <_InvalidInput>[
       path: ['b'],
     ),
   ],
-  for (final kind in ['peer_joined', 'peer_ready', 'peer_left'])
+  for (final kind in [
+    'peer_joined',
+    'peer_ready',
+    'peer_resumed',
+    'peer_left',
+    'peer_suspended',
+  ])
     for (final (description, peer) in [
       ('null', 'null'),
       ("the host's", '1'),
@@ -790,7 +865,7 @@ final _invalidInputs = <_InvalidInput>[
       _invalid(
         'a $kind message with a $description peer ID',
         '{"v":1,"k":"$kind","g":5,"r":11,'
-            '"b":{"p":$peer${kind == 'peer_left' ? ',"c":"left"' : ''}}}',
+            '"b":{"p":$peer${kind == 'peer_left' || kind == 'peer_suspended' ? ',"c":"left"' : ''}}}',
         ProtocolErrorCode.invalidValue,
         path: ['b', 'p'],
       ),
@@ -803,6 +878,18 @@ final _invalidInputs = <_InvalidInput>[
   _invalid(
     'an unknown departure reason',
     '{"v":1,"k":"peer_left","g":5,"r":13,"b":{"p":3,"c":"bored"}}',
+    ProtocolErrorCode.invalidValue,
+    path: ['b', 'c'],
+  ),
+  _invalid(
+    'a suspension without a reason',
+    '{"v":1,"k":"peer_suspended","g":5,"r":14,"b":{"p":3}}',
+    ProtocolErrorCode.invalidValue,
+    path: ['b'],
+  ),
+  _invalid(
+    'an unknown suspension reason',
+    '{"v":1,"k":"peer_suspended","g":5,"r":14,"b":{"p":3,"c":"bored"}}',
     ProtocolErrorCode.invalidValue,
     path: ['b', 'c'],
   ),
@@ -1823,6 +1910,15 @@ void main() {
       expectRejected(const WelcomeMessage(peer: PeerId.host, epoch: 7));
       expectRejected(const WelcomeMessage(peer: PeerId(2), epoch: 0));
       expectRejected(
+        WelcomeMessage(peer: const PeerId(2), epoch: 7, resumeToken: 'a' * 65),
+      );
+      expectRejected(
+        HelloMessage(
+          fingerprint: _fingerprint,
+          resume: (peer: const PeerId(2), token: 'a' * 65),
+        ),
+      );
+      expectRejected(
         GoodbyeMessage(
           GoodbyeReason.rejected,
           detail: 'a' * (GoodbyeMessage.maxDetailLength + 1),
@@ -1892,8 +1988,18 @@ void main() {
         final peer = PeerId(value);
         expectRejected(PeerJoinedMessage(peer: peer));
         expectRejected(PeerReadyMessage(peer: peer));
+        expectRejected(PeerResumedMessage(peer: peer));
         expectRejected(
           PeerLeftMessage(peer: peer, reason: DepartureReason.left),
+        );
+        expectRejected(
+          PeerSuspendedMessage(peer: peer, reason: DepartureReason.timeout),
+        );
+        expectRejected(
+          HelloMessage(
+            fingerprint: _fingerprint,
+            resume: (peer: peer, token: _token),
+          ),
         );
       }
     });

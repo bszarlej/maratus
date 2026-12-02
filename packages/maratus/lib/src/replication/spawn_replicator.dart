@@ -1,6 +1,9 @@
 part of '../core/multiplayer_session.dart';
 
 /// What the host does with a spawned entity when its owner leaves.
+///
+/// A client that the host suspends to let it resume has not left yet; see
+/// [SessionTimeouts.resume].
 enum OwnerLeftPolicy {
   /// Keep the entity for the remaining peers, with the departed client as
   /// its owner until the host transfers its ownership.

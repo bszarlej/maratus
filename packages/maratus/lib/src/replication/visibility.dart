@@ -89,7 +89,8 @@ final class _VisibilityReplicator {
     checkNotFiltering();
     _checkHosting();
     final record = _replicated(entity);
-    final remote = _client(peer);
+    // A suspended client sees what its visibility decides once it resumes.
+    final remote = session._suspended.containsKey(peer) ? null : _client(peer);
     if (record.visibility[peer] == visible) return;
     session._checkRevisionsLeft();
     if (visible == null) {
@@ -97,7 +98,7 @@ final class _VisibilityReplicator {
     } else {
       record.visibility[peer] = visible;
     }
-    _refresh([record], [remote]);
+    if (remote != null) _refresh([record], [remote]);
   }
 
   void update(PeerId? peer) {
@@ -178,6 +179,15 @@ final class _VisibilityReplicator {
       root = parent;
     }
     _refresh([root], [remote]);
+  }
+
+  /// Forgets which entities [peer], which was suspended, sees, but keeps
+  /// its own visibility of them and the filters' decisions until it
+  /// resumes or leaves.
+  void suspended(PeerId peer) {
+    for (final record in session._spawns._records.values) {
+      record.visibleTo.remove(peer);
+    }
   }
 
   /// Forgets the visibility of the entities for [peer], which left.
