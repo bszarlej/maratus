@@ -24,6 +24,7 @@ import 'session_events.dart';
 
 part 'rpc_dispatcher.dart';
 part 'entity_attachment.dart';
+part 'host_clock.dart';
 part 'session_diagnostics.dart';
 part 'session_membership.dart';
 part 'session_delivery.dart';
@@ -108,7 +109,8 @@ typedef SessionMessageHandler =
 ///
 /// Once a connection is accepted, each side pings the other at
 /// [pingInterval] to measure the round trip, which [diagnostics] reports
-/// with the session's traffic, queues, and resources. With
+/// with the session's traffic, queues, and resources. A client also
+/// estimates the host's clock from the host's answers, as [hostTime]. With
 /// [SessionTimeouts.idle], a peer that sends nothing for that long is
 /// dropped.
 ///
@@ -251,7 +253,8 @@ final class MultiplayerSession {
   final QueueLimits pendingDeliveryLimits;
 
   /// How often this session pings each accepted peer to measure the round
-  /// trip, or `null` to send no pings.
+  /// trip, and on a client, to estimate the host's clock, or `null` to send
+  /// no pings.
   ///
   /// The first ping follows one interval after the peer is accepted, and a
   /// session waits for each answer before sending the next ping. A session
@@ -337,6 +340,7 @@ final class MultiplayerSession {
   final _sent = _Traffic();
   final _received = _Traffic();
   var _coalescedStates = 0;
+  final _hostClock = _HostClock();
 
   /// The state of this session.
   SessionState get state => _state;
@@ -407,9 +411,50 @@ final class MultiplayerSession {
   /// count is zero, so it can serve as loading progress.
   int get pendingBaselineCount => _spawns.pendingBaselineCount;
 
+  /// The time on the host's monotonic clock: on a host, its own clock's
+  /// time; on a client, an estimate of it. `null` while disconnected, and on
+  /// a client until the host welcomes it.
+  ///
+  /// A client estimates the host's time from the time that the host's
+  /// welcome reports, and then from the host's answers to the client's
+  /// pings, at [pingInterval]. Each answer bounds the host's time to within
+  /// half its round trip, and the estimate follows the answers with the
+  /// shortest round trips. It advances at the rate of the host's clock
+  /// relative to this session's, which the answers of recent pings give, so
+  /// it keeps up with a clock that runs fast or slow. A new estimate does
+  /// not replace the previous one at once: the estimate runs faster or
+  /// slower until it catches up, over at least a second and never at less
+  /// than half or more than one and a half times the rate, so it neither
+  /// jumps nor runs backwards. Without pings, the welcome alone gives the
+  /// estimate.
+  ///
+  /// Peers that compare this time agree to within the sum of their
+  /// [hostTimeError]s, for example to schedule an event for the same moment
+  /// on every peer.
+  Duration? get hostTime => _readHostClock()?.time;
+
+  /// How far [hostTime] may be from the host's actual time: zero on a host,
+  /// and on a client, half the round trip of the answer that the estimate
+  /// follows, plus a millisecond per second since that answer and the part
+  /// of a correction still to be made. `null` while [hostTime] is.
+  ///
+  /// It assumes that the estimated rate of the host's clock is off by at
+  /// most a millisecond per second; until two answers give the rate, the
+  /// clocks are taken to run at the same rate.
+  Duration? get hostTimeError => _readHostClock()?.error;
+
+  _HostTime? _readHostClock() {
+    if (_peer == null) return null;
+    if (_isHost) return (time: _clock.now, error: Duration.zero, rate: 1.0);
+    return _hostClock.read(_clock.now);
+  }
+
   /// A new snapshot of this session's resources, traffic, and peer
   /// connections, including their queues and round trips.
   SessionDiagnostics get diagnostics => SessionDiagnostics._(
+    hostTime: hostTime,
+    hostTimeError: hostTimeError,
+    hostClockRate: _readHostClock()?.rate,
     entities: registry.entities.length,
     replicatedEntities: _spawns._records.length,
     attachments: _attachments._attached.values
@@ -1316,6 +1361,7 @@ final class MultiplayerSession {
       connection,
       deadline: _joinDeadline,
     );
+    remote.helloSentAt = _clock.now;
     if (!_send(
       remote,
       HelloMessage(fingerprint: _schema.fingerprint, request: _joinRequest),
@@ -1406,7 +1452,7 @@ final class MultiplayerSession {
         _RemoteState.synchronizing || _RemoteState.ready,
         PongMessage(:final sequence),
       ):
-        _pong(remote, sequence);
+        _pong(remote, sequence, null);
       case (
         _RemoteState.handshaking,
         HelloMessage(:final fingerprint, :final request),
@@ -1584,7 +1630,7 @@ final class MultiplayerSession {
     // client sees, and then their latest values.
     if (!_send(
           remote,
-          WelcomeMessage(peer: peer, epoch: _epoch!),
+          WelcomeMessage(peer: peer, epoch: _epoch!, time: _clock.now),
           revision: _revision,
         ) ||
         !_membership.sendBaseline(remote) ||
@@ -1603,10 +1649,21 @@ final class MultiplayerSession {
         _drop(remote, _goodbyeReason(reason), detail: detail);
       case (!= _RemoteState.handshaking, PingMessage(:final sequence)):
         _answer(remote, sequence);
-      case (!= _RemoteState.handshaking, PongMessage(:final sequence)):
-        _pong(remote, sequence);
-      case (_RemoteState.handshaking, WelcomeMessage(:final peer, :final epoch))
+      case (
+        != _RemoteState.handshaking,
+        PongMessage(:final sequence, :final time),
+      ):
+        _pong(remote, sequence, time);
+      case (
+            _RemoteState.handshaking,
+            WelcomeMessage(:final peer, :final epoch, :final time),
+          )
           when envelope.generation > 0:
+        _hostClock.add(
+          sentAt: remote.helloSentAt!,
+          receivedAt: _clock.now,
+          host: time,
+        );
         remote
           ..peer = PeerId.host
           ..generation = envelope.generation
@@ -1763,17 +1820,22 @@ final class MultiplayerSession {
   /// As with [_ping], a refusal is left to the transport, so a goodbye
   /// queued after the ping still gives the reason for closing.
   void _answer(_Remote remote, int sequence) =>
-      _transmit(remote, PongMessage(sequence));
+      _transmit(remote, PongMessage(sequence, time: _clock.now));
 
   /// Records the round trip of the ping that [remote] answered with
-  /// [sequence], which must be the outstanding one.
-  void _pong(_Remote remote, int sequence) {
+  /// [sequence], which must be the outstanding one, and on a client, the
+  /// host's clock [time] that the answer reports.
+  void _pong(_Remote remote, int sequence, Duration? time) {
     final sentAt = remote.pingSentAt;
     if (sentAt == null || sequence != remote.pingSequence) {
       _drop(remote, DisconnectReason.protocolViolation, notify: true);
       return;
     }
-    final roundTrip = _clock.now - sentAt;
+    final now = _clock.now;
+    if (time != null) {
+      _hostClock.add(sentAt: sentAt, receivedAt: now, host: time);
+    }
+    final roundTrip = now - sentAt;
     final smoothed = remote.smoothedRoundTripTime;
     remote
       ..pingSentAt = null
@@ -1866,6 +1928,7 @@ final class MultiplayerSession {
     _epoch = null;
     _joinDeadline = null;
     _joinRequest = null;
+    _hostClock.clear();
     _rejectionReason = reason == DisconnectReason.rejected ? detail : null;
     _rpcDispatcher.clear();
     _membership.clear();
@@ -2037,6 +2100,9 @@ final class _Remote {
   final pendingChannels = <int, int>{};
   var state = _RemoteState.handshaking;
   Duration? deadline;
+
+  /// On a client, when it sent the host its hello.
+  Duration? helloSentAt;
 
   /// When this side last handled a message from the remote, once accepted.
   Duration? lastReceivedAt;

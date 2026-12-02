@@ -126,8 +126,40 @@ other clients, but membership events describe only other clients. Use
 `session.isReady(peer)` to check a remote peer's readiness.
 
 Configure `SessionTimeouts` for handshake, initialization, and optional idle
-timeouts. `session.diagnostics` reports traffic, queue depths, latency, and
-replication activity.
+timeouts. `session.diagnostics` reports traffic, queue depths, latency, the
+host's time, and replication activity.
+
+### Host time
+
+Each peer runs on its own monotonic clock. `session.hostTime` gives every peer
+the time on the host's clock, so peers can agree on when something happens:
+
+```dart
+// On the host, which sends it to the clients, for example in an RPC: the
+// round starts in three seconds on every peer.
+final startsAt = session.hostTime! + const Duration(seconds: 3);
+
+// Every frame on every peer, once it knows startsAt:
+if (session.hostTime! >= startsAt) startRound();
+```
+
+On the host, it is its own clock's time. A client estimates it from the time in
+the host's welcome, and then from the host's answers to its pings, every
+`pingInterval`. Each answer places the host's time within half its round trip;
+the estimate follows the answers with the shortest recent round trips, and
+advances at the rate of the host's clock relative to the client's, so it keeps
+up with a client clock that runs fast or slow. `session.hostTimeError` bounds
+how far the estimate may be off: half the round trip of the answer it follows,
+plus a millisecond per second since then and any correction still in progress.
+The bound assumes that the estimated rate is off by at most a millisecond per
+second; until two answers give the rate, the clocks are taken to run at the
+same rate.
+
+A new estimate never makes the time jump: the estimate runs up to half again as
+fast, or half as fast, until it catches up, over at least a second. It never
+runs backwards. `hostTime` is `null` while disconnected and until the host
+welcomes the client. `session.diagnostics` reports the estimate, its error, and
+`hostClockRate`, the rate of the host's clock relative to the session's.
 
 ## Replicated entities and state
 
@@ -350,7 +382,10 @@ final shown = prediction.update(readMove(), elapsed);
   sends the inputs. Elsewhere, it ignores the input and returns `presented`.
 - The host applies each input once and in order during `update`, and reports
   the latest input it applied with the state it sends. It applies at most one
-  tick of inputs per tick of its own clock after a short burst.
+  tick of inputs per tick of its own clock after a short burst. The owner ticks
+  at the pace of the [host's time](#host-time) rather than its own clock's, so
+  an owner whose clock runs fast or slow sends inputs as fast as the host
+  applies them.
 - When the host's state arrives, the owner resets to it and applies the inputs
   that the host has not applied yet again. A difference blends out over
   `smoothing` with the interpolator, or shows at once without one.
@@ -407,12 +442,11 @@ ticks replaced. Either way, the owner's prediction corrects to the host's state.
   and the owner. The owner does not predict interactions with other entities,
   such as collisions with moving objects: the host's state corrects them when
   it arrives.
-- The host does not synchronize its clock with the owner's. Inputs that arrive
-  faster than it applies them, from an owner whose clock runs fast or in a
-  burst of more than a quarter of a second after a delay, wait on the host and
-  delay the entity for the other peers for as long as the owner keeps sending.
-  Beyond half a second, the host drops the oldest, and the owner's prediction
-  corrects. An idle input avoids this after late inputs that arrive together.
+- Inputs that arrive in a burst of more than a quarter of a second after a
+  delay wait on the host and delay the entity for the other peers for as long
+  as the owner keeps sending. Beyond half a second, the host drops the oldest, and the
+  owner's prediction corrects. An idle input avoids this after late inputs
+  that arrive together.
 - Prediction applies while the host is the entity's authority. An owner that
   becomes the authority continues from its prediction and applies its inputs
   directly; while another client is the authority, the owner's prediction
