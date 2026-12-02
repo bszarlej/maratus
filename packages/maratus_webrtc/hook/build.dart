@@ -352,6 +352,9 @@ Future<void> _buildWithClang(
         flags: [
           ...common,
           if (job.unit.language == Language.cpp) '-fvisibility-inlines-hidden',
+          // native_toolchain_c passes linker flags, such as Android's page
+          // size, to every command, including these compile-only ones.
+          '-Wno-unused-command-line-argument',
           ...job.unit.flags,
         ],
         language: job.unit.language,
