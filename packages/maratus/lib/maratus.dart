@@ -26,6 +26,7 @@ export 'src/protocol/messages.dart'
         StateMessage,
         InputMessage;
 export 'src/protocol/protocol_exception.dart';
+export 'src/protocol/rate_limit.dart';
 export 'src/protocol/rpc.dart';
 export 'src/protocol/schema.dart';
 export 'src/protocol/spawn_type.dart';

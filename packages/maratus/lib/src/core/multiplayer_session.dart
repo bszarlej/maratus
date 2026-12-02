@@ -8,6 +8,7 @@ import '../protocol/input_stream.dart';
 import '../protocol/messages.dart';
 import '../protocol/protocol_codec.dart';
 import '../protocol/protocol_exception.dart';
+import '../protocol/rate_limit.dart';
 import '../protocol/rpc.dart';
 import '../protocol/schema.dart';
 import '../protocol/spawn_type.dart';
@@ -25,6 +26,7 @@ import 'session_events.dart';
 part 'rpc_dispatcher.dart';
 part 'entity_attachment.dart';
 part 'host_clock.dart';
+part 'rate_limits.dart';
 part 'session_diagnostics.dart';
 part 'session_membership.dart';
 part 'session_delivery.dart';
@@ -737,7 +739,10 @@ final class MultiplayerSession {
   /// gameplay result. On a host, all selected deliveries must be accepted;
   /// a broadcast may partially enqueue before returning false. No selected
   /// destinations returns false. Rejections and handler errors are reported
-  /// by [RpcRejected] and [RpcHandlerFailed] events.
+  /// by [RpcRejected] and [RpcHandlerFailed] events. A client does not send
+  /// a call over the RPC's [Rpc.rateLimit] or the schema's
+  /// [ClientRateLimits.rpcs], and reports it with [RpcRejection.rateLimited]
+  /// instead; the host never limits its own calls.
   ///
   /// Throws [StateError] unless hosting or ready, and [ArgumentError] for a
   /// foreign RPC handle or payload that cannot make a codec/wire round trip.
@@ -1473,14 +1478,46 @@ final class MultiplayerSession {
         _emit(PeerReady(remote.peer!));
         _membership.ready(remote);
       case (_RemoteState.ready, RpcMessage message):
-        _rpcDispatcher.route(remote.peer!, message);
+        final rpc = _schema.rpcDefinition(message.rpc);
+        final exceeded = rpc == null
+            ? null
+            : remote.limits.spendRpc(rpc, _schema.clientRateLimits, _clock.now);
+        if (_withinLimits(
+          remote,
+          exceeded,
+          () => _rpcDispatcher._reject(
+            message.entity,
+            message.rpc,
+            remote.peer!,
+            RpcRejection.rateLimited,
+          ),
+        )) {
+          _rpcDispatcher.route(remote.peer!, message);
+        }
       // A client sends only state that it sampled, with its sample time,
       // and never reports applied inputs.
       case (
         _RemoteState.ready,
-        StateMessage(sampledAt: _?, inputSequence: null),
+        StateMessage(:final entity, sampledAt: _?, inputSequence: null),
       ):
-        _states.receive(remote.peer!, envelope, origin: remote);
+        final exceeded = remote.limits.spendState(
+          registry[entity],
+          _schema.clientRateLimits,
+          _clock.now,
+        );
+        if (_withinLimits(
+          remote,
+          exceeded,
+          () => _emit(
+            StateRejected(
+              entity: entity,
+              sender: remote.peer!,
+              reason: StateRejection.rateLimited,
+            ),
+          ),
+        )) {
+          _states.receive(remote.peer!, envelope, origin: remote);
+        }
       case (_RemoteState.ready, InputMessage message):
         _inputs.receive(remote.peer!, message);
       // A client that is still synchronizing may lose the authority of an
@@ -1508,6 +1545,25 @@ final class MultiplayerSession {
       default:
         _drop(remote, DisconnectReason.protocolViolation, notify: true);
     }
+  }
+
+  /// Whether a message from the client [remote] is within its rate limits;
+  /// otherwise, [reject]s the message or drops [remote], as the [exceeded]
+  /// limit's action says.
+  bool _withinLimits(
+    _Remote remote,
+    RateLimitAction? exceeded,
+    void Function() reject,
+  ) {
+    switch (exceeded) {
+      case null:
+        return true;
+      case RateLimitAction.drop:
+        reject();
+      case RateLimitAction.disconnect:
+        _drop(remote, DisconnectReason.rateLimited, notify: true);
+    }
+    return false;
   }
 
   /// Validates a hello before consulting application code. A reserved ID
@@ -2046,6 +2102,7 @@ final class MultiplayerSession {
         GoodbyeReason.timeout => DisconnectReason.timeout,
         GoodbyeReason.bootstrapFailed => DisconnectReason.bootstrapFailed,
         GoodbyeReason.protocolViolation => DisconnectReason.protocolViolation,
+        GoodbyeReason.rateLimited => DisconnectReason.rateLimited,
       };
 
   static GoodbyeReason? _goodbyeFor(DisconnectReason reason) =>
@@ -2058,6 +2115,7 @@ final class MultiplayerSession {
         DisconnectReason.timeout => GoodbyeReason.timeout,
         DisconnectReason.bootstrapFailed => GoodbyeReason.bootstrapFailed,
         DisconnectReason.protocolViolation => GoodbyeReason.protocolViolation,
+        DisconnectReason.rateLimited => GoodbyeReason.rateLimited,
         DisconnectReason.closed ||
         DisconnectReason.remoteClosed ||
         DisconnectReason.transportError => null,
@@ -2123,6 +2181,11 @@ final class _Remote {
   /// in the order to send it.
   final held = <({EntityId entity, FieldWriter writer}), _HeldState>{};
   var coalescedStates = 0;
+
+  /// The allowances of the RPCs and state that the client sends: on a
+  /// host, as they arrive from this client, and on a client, as it sends
+  /// them to this host.
+  final limits = _RateLimits();
 
   /// The encoded size of the held field values.
   int get heldBytes => held.values.fold(

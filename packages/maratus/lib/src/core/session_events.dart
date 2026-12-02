@@ -1,4 +1,6 @@
 import '../protocol/identifiers.dart';
+import '../protocol/rate_limit.dart';
+import '../protocol/rpc.dart';
 
 /// The state of a session.
 ///
@@ -63,6 +65,10 @@ enum DisconnectReason {
   /// A peer sent data that violates the protocol.
   protocolViolation,
 
+  /// The client sent messages faster than a [RateLimit] of the schema
+  /// allows, and the limit disconnects clients that exceed it.
+  rateLimited,
+
   /// The transport failed: the connection could not be established, broke,
   /// or exceeded its queue limits.
   transportError,
@@ -103,6 +109,11 @@ enum RpcRejection {
 
   /// An attached entity did not handle the call before its readiness deadline.
   readinessTimeout,
+
+  /// The caller exceeded the RPC's [Rpc.rateLimit] or the schema's
+  /// [ClientRateLimits.rpcs]: on the host, for a call from a client, and on
+  /// a client, for its own call, which it then does not send.
+  rateLimited,
 }
 
 /// A validated RPC was rejected by its host or destination.
@@ -262,6 +273,10 @@ enum StateRejection {
   /// The message sets an owner-written field, and the sender is not the
   /// entity's owner, or the receiving peer is.
   notOwner,
+
+  /// The sending client exceeded the schema's
+  /// [ClientRateLimits.statePerEntity].
+  rateLimited,
 }
 
 /// A state message was ignored, so it changed nothing.

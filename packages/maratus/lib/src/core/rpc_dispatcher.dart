@@ -165,7 +165,19 @@ final class _RpcDispatcher {
       throw ArgumentError('RPC payload cannot be decoded: $error');
     }
     if (session.isHost) return route(sender, normalized);
-    return session._send(session._peers[PeerId.host]!, normalized);
+    final host = session._peers[PeerId.host]!;
+    // The host applies the same limits; checking them here lets an honest
+    // client report its own excess instead of losing the call, or its
+    // connection, at the host.
+    if (host.limits.spendRpc(
+          rpc,
+          session._schema.clientRateLimits,
+          session._clock.now,
+        ) !=
+        null) {
+      return _reject(entity.id, rpc.id, sender, RpcRejection.rateLimited);
+    }
+    return session._send(host, normalized);
   }
 
   bool route(PeerId sender, RpcMessage request) {
