@@ -537,7 +537,8 @@ final class PeerReady extends SessionEvent {
 /// timed out, failed to install its baseline, violated the protocol, or
 /// lost its connection, they report the same reason as the host. A client
 /// that disconnects itself, or whose host closes the session, reports no
-/// [PeerLeft] for the other clients.
+/// [PeerLeft] for the other clients. A client that was suspended leaves
+/// only once its wait to resume ends, after [PeerSuspended].
 final class PeerLeft extends SessionEvent {
   /// Creates an event reporting that [peer] left for [reason].
   const PeerLeft(this.peer, this.reason);
@@ -557,4 +558,63 @@ final class PeerLeft extends SessionEvent {
 
   @override
   String toString() => 'PeerLeft(${peer.value}, ${reason.name})';
+}
+
+/// The host lost its connection to the client [peer], for [reason], and
+/// waits for the client to resume.
+///
+/// A host that resumes clients, with `SessionTimeouts.resume`, keeps a
+/// ready client whose connection timed out or failed for that long: the
+/// client keeps its peer ID, the entities it owns or is the authority of,
+/// and its visibility settings, and no [PeerLeft] is reported. Meanwhile,
+/// the client is not ready: it receives no state or RPCs, and nothing is
+/// queued for it. The client then either resumes, which [PeerResumed]
+/// reports, or leaves once the wait ends, which [PeerLeft] reports with the
+/// same [reason].
+///
+/// The host reports it when it loses the connection, and every other client
+/// once the host tells it.
+final class PeerSuspended extends SessionEvent {
+  /// Creates an event reporting that [peer] was suspended for [reason].
+  const PeerSuspended(this.peer, this.reason);
+
+  /// The client that was suspended.
+  final PeerId peer;
+
+  /// Why the host lost the client's connection: [DisconnectReason.timeout]
+  /// or [DisconnectReason.transportError].
+  final DisconnectReason reason;
+
+  @override
+  bool operator ==(Object other) =>
+      other is PeerSuspended && other.peer == peer && other.reason == reason;
+
+  @override
+  int get hashCode => Object.hash(PeerSuspended, peer, reason);
+
+  @override
+  String toString() => 'PeerSuspended(${peer.value}, ${reason.name})';
+}
+
+/// The client [peer], which was suspended, resumed and takes part in
+/// gameplay again, as the same peer.
+///
+/// The host reports it once the resumed client has installed the host's
+/// current baseline and reported ready, and every other client once the
+/// host tells it. It takes the place of [PeerReady] for a resumed client.
+final class PeerResumed extends SessionEvent {
+  /// Creates an event reporting that [peer] resumed.
+  const PeerResumed(this.peer);
+
+  /// The client that resumed.
+  final PeerId peer;
+
+  @override
+  bool operator ==(Object other) => other is PeerResumed && other.peer == peer;
+
+  @override
+  int get hashCode => Object.hash(PeerResumed, peer);
+
+  @override
+  String toString() => 'PeerResumed(${peer.value})';
 }

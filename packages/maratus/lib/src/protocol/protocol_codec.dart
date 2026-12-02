@@ -24,14 +24,16 @@ import 'wire_codec.dart';
 /// - `k`: the [MessageKind.code].
 /// - `g`: the [MessageEnvelope.generation].
 /// - `r`: the [MessageEnvelope.revision].
-/// - `b`: the message body. Hello bodies hold the schema fingerprint `f`
-///   and optionally a join request `j`, welcome bodies the client's peer ID
-///   `p`, the epoch `e`, and the host's clock time `t`, in microseconds, and
-///   goodbye bodies the reason code `c` and optionally a detail `m`; synced
-///   and ready bodies are empty. Ping and pong bodies hold the ping's
-///   sequence `n`, and pong bodies add the answering peer's clock time `t`,
-///   in microseconds. Membership bodies hold the client's peer ID `p`, and
-///   departures add the reason code `c`. The other bodies hold the entity
+/// - `b`: the message body. Hello bodies hold the schema fingerprint `f`,
+///   optionally a join request `j`, and, to resume a peer, both its peer ID
+///   `p` and its resume token `r`; welcome bodies the client's peer ID `p`,
+///   the epoch `e`, the host's clock time `t`, in microseconds, and
+///   optionally a resume token `r`; and goodbye bodies the reason code `c`
+///   and optionally a detail `m`; synced and ready bodies are empty. Ping
+///   and pong bodies hold the ping's sequence `n`, and pong bodies add the
+///   answering peer's clock time `t`, in microseconds. Membership bodies
+///   hold the client's peer ID `p`, and departures and suspensions add the
+///   reason code `c`. The other bodies hold the entity
 ///   ID `e`: spawn bodies add the spawn type `t`, construction data `d`,
 ///   owner `o`, authority `a`, optionally a
 ///   parent entity `p`, and `s`, which is `true` in a record that shows an
@@ -81,6 +83,7 @@ final class ProtocolCodec {
   static const _clientCodec = IntCodec(min: 2);
   static const _epochCodec = IntCodec(min: 1);
   static const _fingerprintCodec = StringCodec(maxLength: 64);
+  static const _tokenCodec = StringCodec(maxLength: 64);
   static const _detailCodec = StringCodec(
     maxLength: GoodbyeMessage.maxDetailLength,
   );
@@ -201,106 +204,119 @@ final class ProtocolCodec {
     return MessageEnvelope(message, generation: generation, revision: revision);
   }
 
-  Map<String, Object?> _encodeBody(ProtocolMessage message) =>
-      switch (message) {
-        HelloMessage(:final fingerprint, :final request) => {
-          'f': _fingerprintCodec.encode(fingerprint),
-          'j': ?request,
-        },
-        WelcomeMessage(:final peer, :final epoch, :final time) => {
-          'p': _clientCodec.encode(peer.value),
-          'e': _epochCodec.encode(epoch),
-          't': _checkCounter(time.inMicroseconds, 'time'),
-        },
-        SyncedMessage() || ReadyMessage() => const {},
-        GoodbyeMessage(:final reason, :final detail) => {
-          'c': reason.code,
-          if (detail != null) 'm': _detailCodec.encode(detail),
-        },
-        PingMessage(:final sequence) || PongMessage(:final sequence) => {
-          'n': _checkCounter(sequence, 'sequence'),
-          if (message case PongMessage(:final time))
-            't': _checkCounter(time.inMicroseconds, 'time'),
-        },
-        PeerJoinedMessage(:final peer) ||
-        PeerReadyMessage(:final peer) => {'p': _clientCodec.encode(peer.value)},
-        PeerLeftMessage(:final peer, :final reason) => {
-          'p': _clientCodec.encode(peer.value),
-          'c': reason.code,
-        },
-        SpawnMessage(
-          :final entity,
-          :final type,
-          :final data,
-          :final owner,
-          :final authority,
-          :final parent,
-          :final shown,
-        ) =>
-          {
-            'e': _checkEntity(entity),
-            't': type.value,
-            'd': _registered(
-              schema.spawnType(type),
-              'spawn type',
-              type.value,
-            ).encode(data),
-            'o': _peerCodec.encode(owner.value),
-            'a': _peerCodec.encode(authority.value),
-            if (parent != null) 'p': _checkEntity(parent),
-            if (shown) 's': true,
-          },
-        DespawnMessage(:final entity) ||
-        AuthorityAckMessage(:final entity) ||
-        OwnershipAckMessage(:final entity) => {'e': _checkEntity(entity)},
-        OwnershipMessage(:final entity, :final owner, :final authority) => {
-          'e': _checkEntity(entity),
-          'o': _peerCodec.encode(owner.value),
-          if (authority != null) 'a': _peerCodec.encode(authority.value),
-        },
-        AuthorityMessage(:final entity, :final authority) => {
-          'e': _checkEntity(entity),
-          'a': _peerCodec.encode(authority.value),
-        },
-        RpcMessage(:final entity, :final rpc, :final payload, :final target) =>
-          {
-            'e': _checkEntity(entity),
-            'm': rpc.value,
-            'p': _registered(schema.rpc(rpc), 'RPC', rpc.value).encode(payload),
-            if (target != null) 't': _peerCodec.encode(target.value),
-          },
-        RpcDeliveryMessage(
-          :final entity,
-          :final rpc,
-          :final payload,
-          :final sender,
-          :final target,
-        ) =>
-          {
-            'e': _checkEntity(entity),
-            'm': rpc.value,
-            'p': _registered(schema.rpc(rpc), 'RPC', rpc.value).encode(payload),
-            's': _peerCodec.encode(sender.value),
-            't': _peerCodec.encode(target.value),
-          },
-        StateMessage(
-          :final entity,
-          :final values,
-          :final sampledAt,
-          :final sequence,
-          :final inputSequence,
-        ) =>
-          {
-            'e': _checkEntity(entity),
-            if (sequence != null) 'n': _sequenceCodec.encode(sequence),
-            if (sampledAt != null)
-              't': _checkCounter(sampledAt.inMicroseconds, 'sampledAt'),
-            if (inputSequence != null)
-              'i': _checkCounter(inputSequence, 'inputSequence'),
-            'f': _encodeFields(values),
-          },
-        InputMessage message => _encodeInput(message),
-      };
+  Map<String, Object?> _encodeBody(
+    ProtocolMessage message,
+  ) => switch (message) {
+    HelloMessage(:final fingerprint, :final request, :final resume) => {
+      'f': _fingerprintCodec.encode(fingerprint),
+      'j': ?request,
+      if (resume != null) ...{
+        'p': _clientCodec.encode(resume.peer.value),
+        'r': _tokenCodec.encode(resume.token),
+      },
+    },
+    WelcomeMessage(
+      :final peer,
+      :final epoch,
+      :final time,
+      :final resumeToken,
+    ) =>
+      {
+        'p': _clientCodec.encode(peer.value),
+        'e': _epochCodec.encode(epoch),
+        't': _checkCounter(time.inMicroseconds, 'time'),
+        if (resumeToken != null) 'r': _tokenCodec.encode(resumeToken),
+      },
+    SyncedMessage() || ReadyMessage() => const {},
+    GoodbyeMessage(:final reason, :final detail) => {
+      'c': reason.code,
+      if (detail != null) 'm': _detailCodec.encode(detail),
+    },
+    PingMessage(:final sequence) || PongMessage(:final sequence) => {
+      'n': _checkCounter(sequence, 'sequence'),
+      if (message case PongMessage(:final time))
+        't': _checkCounter(time.inMicroseconds, 'time'),
+    },
+    PeerJoinedMessage(:final peer) ||
+    PeerReadyMessage(:final peer) ||
+    PeerResumedMessage(:final peer) => {'p': _clientCodec.encode(peer.value)},
+    PeerLeftMessage(:final peer, :final reason) ||
+    PeerSuspendedMessage(
+      :final peer,
+      :final reason,
+    ) => {'p': _clientCodec.encode(peer.value), 'c': reason.code},
+    SpawnMessage(
+      :final entity,
+      :final type,
+      :final data,
+      :final owner,
+      :final authority,
+      :final parent,
+      :final shown,
+    ) =>
+      {
+        'e': _checkEntity(entity),
+        't': type.value,
+        'd': _registered(
+          schema.spawnType(type),
+          'spawn type',
+          type.value,
+        ).encode(data),
+        'o': _peerCodec.encode(owner.value),
+        'a': _peerCodec.encode(authority.value),
+        if (parent != null) 'p': _checkEntity(parent),
+        if (shown) 's': true,
+      },
+    DespawnMessage(:final entity) ||
+    AuthorityAckMessage(:final entity) ||
+    OwnershipAckMessage(:final entity) => {'e': _checkEntity(entity)},
+    OwnershipMessage(:final entity, :final owner, :final authority) => {
+      'e': _checkEntity(entity),
+      'o': _peerCodec.encode(owner.value),
+      if (authority != null) 'a': _peerCodec.encode(authority.value),
+    },
+    AuthorityMessage(:final entity, :final authority) => {
+      'e': _checkEntity(entity),
+      'a': _peerCodec.encode(authority.value),
+    },
+    RpcMessage(:final entity, :final rpc, :final payload, :final target) => {
+      'e': _checkEntity(entity),
+      'm': rpc.value,
+      'p': _registered(schema.rpc(rpc), 'RPC', rpc.value).encode(payload),
+      if (target != null) 't': _peerCodec.encode(target.value),
+    },
+    RpcDeliveryMessage(
+      :final entity,
+      :final rpc,
+      :final payload,
+      :final sender,
+      :final target,
+    ) =>
+      {
+        'e': _checkEntity(entity),
+        'm': rpc.value,
+        'p': _registered(schema.rpc(rpc), 'RPC', rpc.value).encode(payload),
+        's': _peerCodec.encode(sender.value),
+        't': _peerCodec.encode(target.value),
+      },
+    StateMessage(
+      :final entity,
+      :final values,
+      :final sampledAt,
+      :final sequence,
+      :final inputSequence,
+    ) =>
+      {
+        'e': _checkEntity(entity),
+        if (sequence != null) 'n': _sequenceCodec.encode(sequence),
+        if (sampledAt != null)
+          't': _checkCounter(sampledAt.inMicroseconds, 'sampledAt'),
+        if (inputSequence != null)
+          'i': _checkCounter(inputSequence, 'inputSequence'),
+        'f': _encodeFields(values),
+      },
+    InputMessage message => _encodeInput(message),
+  };
 
   Map<String, Object?> _encodeInput(InputMessage message) {
     final InputMessage(:entity, :input, :sequence, :values) = message;
@@ -335,20 +351,35 @@ final class ProtocolCodec {
       case MessageKind.hello:
         final hasRequest =
             value is Map<String, Object?> && value.containsKey('j');
-        final body = WireObject(
-          value,
-          hasRequest ? const {'f', 'j'} : const {'f'},
-        );
+        // A resume needs both the peer and its token, so a body with only
+        // one of them is rejected for missing the other.
+        final resumes =
+            value is Map<String, Object?> &&
+            (value.containsKey('p') || value.containsKey('r'));
+        final body = WireObject(value, {
+          'f',
+          if (hasRequest) 'j',
+          if (resumes) ...{'p', 'r'},
+        });
         return HelloMessage(
           fingerprint: body.read('f', _fingerprintCodec),
           request: hasRequest ? body['j'] : null,
+          resume: resumes
+              ? (
+                  peer: PeerId(body.read('p', _clientCodec)),
+                  token: body.read('r', _tokenCodec),
+                )
+              : null,
         );
       case MessageKind.welcome:
-        final body = WireObject(value, const {'p', 'e', 't'});
+        final hasToken =
+            value is Map<String, Object?> && value.containsKey('r');
+        final body = WireObject(value, {'p', 'e', 't', if (hasToken) 'r'});
         return WelcomeMessage(
           peer: PeerId(body.read('p', _clientCodec)),
           epoch: body.read('e', _epochCodec),
           time: Duration(microseconds: body.read('t', _counterCodec)),
+          resumeToken: hasToken ? body.read('r', _tokenCodec) : null,
         );
       case MessageKind.synced:
         WireObject(value, const {});
@@ -391,7 +422,7 @@ final class ProtocolCodec {
       case MessageKind.peerReady:
         final body = WireObject(value, const {'p'});
         return PeerReadyMessage(peer: PeerId(body.read('p', _clientCodec)));
-      case MessageKind.peerLeft:
+      case MessageKind.peerLeft || MessageKind.peerSuspended:
         final body = WireObject(value, const {'p', 'c'});
         final peer = PeerId(body.read('p', _clientCodec));
         final code = body.read('c', _identifierCodec);
@@ -403,7 +434,12 @@ final class ProtocolCodec {
             path: const ['c'],
           );
         }
-        return PeerLeftMessage(peer: peer, reason: reason);
+        return kind == MessageKind.peerLeft
+            ? PeerLeftMessage(peer: peer, reason: reason)
+            : PeerSuspendedMessage(peer: peer, reason: reason);
+      case MessageKind.peerResumed:
+        final body = WireObject(value, const {'p'});
+        return PeerResumedMessage(peer: PeerId(body.read('p', _clientCodec)));
       case MessageKind.spawn:
         final hasParent =
             value is Map<String, Object?> && value.containsKey('p');

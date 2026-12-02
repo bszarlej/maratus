@@ -30,6 +30,7 @@ part 'rate_limits.dart';
 part 'session_diagnostics.dart';
 part 'session_membership.dart';
 part 'session_delivery.dart';
+part 'session_resume.dart';
 part 'state_batches.dart';
 part '../replication/authority_replicator.dart';
 part '../replication/interpolation.dart';
@@ -39,15 +40,16 @@ part '../replication/spawn_replicator.dart';
 part '../replication/state_replicator.dart';
 part '../replication/visibility.dart';
 
-/// How long a session waits for each stage of joining, and for an accepted
-/// peer that has gone quiet.
+/// How long a session waits for each stage of joining, for an accepted
+/// peer that has gone quiet, and for a client to resume.
 final class SessionTimeouts {
-  /// Creates timeouts for the [handshake], the [bootstrap], and an [idle]
-  /// connection.
+  /// Creates timeouts for the [handshake], the [bootstrap], an [idle]
+  /// connection, and a client to [resume].
   const SessionTimeouts({
     this.handshake = const Duration(seconds: 10),
     this.bootstrap = const Duration(seconds: 30),
     this.idle = const Duration(seconds: 10),
+    this.resume,
   });
 
   /// How long a client may take from starting to join until the host
@@ -75,6 +77,31 @@ final class SessionTimeouts {
   /// Applications that pause on purpose need a longer timeout, or `null`.
   /// Requires a ping interval shorter than this timeout.
   final Duration? idle;
+
+  /// How long a host keeps a ready client whose connection it lost, for the
+  /// client to resume as the same peer, or `null`, the default, to remove
+  /// such a client at once. A client ignores it.
+  ///
+  /// A host that resumes clients gives each client a [ResumeTicket] when it
+  /// welcomes it. When the connection of a ready client times out or fails,
+  /// rather than closing, the host suspends the client instead of removing
+  /// it, which [PeerSuspended] reports: the client keeps its peer ID, the
+  /// entities that it owns or is the authority of, and its visibility
+  /// settings, and its entities' [OwnerLeftPolicy] does not apply yet. A
+  /// suspended client is not ready, so the host neither sends it nor queues
+  /// for it any state or RPCs. A client that kicks, closes its session, or
+  /// is removed for another reason leaves at once.
+  ///
+  /// The client resumes by joining again with its ticket, from
+  /// [MultiplayerSession.resumeTicket], before this time has passed. The
+  /// host then admits it without consulting
+  /// [MultiplayerSession.onJoinRequest] or [MultiplayerSession.admitting],
+  /// and sends it the current baseline, as to a client that joins late.
+  /// Once the client reports ready, [PeerResumed] reports it. A client that
+  /// resumes later, or with a ticket that the host does not accept, joins as
+  /// a new peer, and the suspended client leaves when this time has passed,
+  /// which [PeerLeft] reports with the reason it was suspended for.
+  final Duration? resume;
 }
 
 /// Observes a state message after the session accepted it, with its sender.
@@ -111,7 +138,10 @@ typedef SessionMessageHandler =
 /// Each time a session starts hosting, it chooses a new [epoch], and its
 /// peer IDs and entity IDs start over. A client that joins again, even the
 /// same host, gets a new peer ID and generation, and starts from an empty
-/// [registry].
+/// [registry]. A host that resumes clients, with [SessionTimeouts.resume],
+/// instead keeps a client whose connection it lost for a while, so that
+/// the client can join again with its [resumeTicket] as the same peer, and
+/// keep its entities.
 ///
 /// Once a connection is accepted, each side pings the other at
 /// [pingInterval] to measure the round trip, which [diagnostics] reports
@@ -186,9 +216,11 @@ final class MultiplayerSession {
        _random = random ?? Random(),
        _onMessage = onMessage {
     final idle = timeouts.idle;
+    final resume = timeouts.resume;
     if (timeouts.handshake <= Duration.zero ||
         timeouts.bootstrap <= Duration.zero ||
-        (idle != null && idle <= Duration.zero)) {
+        (idle != null && idle <= Duration.zero) ||
+        (resume != null && resume <= Duration.zero)) {
       throw ArgumentError.value(timeouts, 'timeouts', 'must be positive');
     }
     final ping = pingInterval;
@@ -326,6 +358,14 @@ final class MultiplayerSession {
   final _events = Queue<SessionEvent>();
   final _remotes = <PeerConnection, _Remote>{};
   final _peers = <PeerId, _Remote>{};
+
+  /// On a host, the clients it lost the connections of, which it keeps for
+  /// them to resume.
+  final _suspended = <PeerId, _Suspension>{};
+  final _tokens = _ResumeTokens();
+
+  /// On a client, the ticket to resume its peer with.
+  ResumeTicket? _ticket;
   MultiplayerPeer? _peer;
   var _isHost = false;
   var _state = SessionState.disconnected;
@@ -379,9 +419,10 @@ final class MultiplayerSession {
   /// client, the latest one it applied.
   int get revision => _revision;
 
-  /// The other peers of this session: on a host, the clients it admitted;
-  /// on a client, once the host accepted this client, the host and the
-  /// other clients that the host has told it about.
+  /// The other peers of this session: on a host, the clients it admitted,
+  /// including those that are suspended; on a client, once the host
+  /// accepted this client, the host and the other clients that the host has
+  /// told it about.
   ///
   /// A client learns about the other clients in revision order, so its list
   /// follows the host's: a client joins it before any entity that it owns
@@ -390,7 +431,9 @@ final class MultiplayerSession {
   /// each change on every peer, though a client does not report the host or
   /// itself. The list never includes the local peer.
   List<PeerId> get peers => List.unmodifiable(
-    _isHost ? _peers.keys : [..._peers.keys, ..._membership.members],
+    _isHost
+        ? [..._peers.keys, ..._suspended.keys]
+        : [..._peers.keys, ..._membership.members],
   );
 
   /// Whether [peer] takes part in gameplay: on a host, whether the client
@@ -402,6 +445,25 @@ final class MultiplayerSession {
   /// reach, as of the latest revision that the client applied.
   bool isReady(PeerId peer) =>
       _peers[peer]?.state == _RemoteState.ready || _membership.isReady(peer);
+
+  /// Whether the client [peer] is suspended: whether the host lost its
+  /// connection and waits for it to resume, as [PeerSuspended] and
+  /// [PeerResumed] report. See [SessionTimeouts.resume].
+  bool isSuspended(PeerId peer) =>
+      _suspended.containsKey(peer) ||
+      _peers[peer]?.resuming != null ||
+      _membership.isSuspended(peer);
+
+  /// On a client, the ticket that lets it rejoin the host as the same peer
+  /// after losing its connection, with [join], or `null` if it has none.
+  ///
+  /// The host gives the client a ticket when it welcomes the client, if it
+  /// resumes clients; see [SessionTimeouts.resume]. The client keeps it
+  /// after it disconnects with [DisconnectReason.timeout] or
+  /// [DisconnectReason.transportError], including when an attempt to
+  /// resume fails for those reasons, and forgets it after any other
+  /// disconnection.
+  ResumeTicket? get resumeTicket => _ticket;
 
   /// The number of messages dropped because they carried the generation of
   /// another connection.
@@ -549,12 +611,20 @@ final class MultiplayerSession {
   /// disconnected.
   /// Throws [UnsupportedError] before taking ownership if [peer] cannot
   /// provide every delivery mode and channel required by the schema.
-  void join(MultiplayerPeer peer, {Object? request}) {
+  ///
+  /// With a [resume] ticket, the client asks to resume the peer that it was
+  /// before it lost its connection, such as the [resumeTicket] of this
+  /// session; see [SessionTimeouts.resume]. If the host resumes it, the
+  /// client gets that peer's ID again and receives the host's current
+  /// baseline, as a client that joins late does. Otherwise, the host decides
+  /// [request] as for any other client.
+  void join(MultiplayerPeer peer, {Object? request, ResumeTicket? resume}) {
     if (peer.isHost) {
       throw ArgumentError.value(peer, 'peer', 'must be a client peer');
     }
     final wire = _encodeJoinRequest(request);
     _start(peer, isHost: false);
+    _ticket = resume;
     _joinRequest = wire;
     _joinDeadline = _clock.now + timeouts.handshake;
     _setState(SessionState.connecting);
@@ -932,8 +1002,10 @@ final class MultiplayerSession {
   /// leaves. A new owner that leaves before acknowledging the transfer
   /// leaves as the entity's owner, so the policy applies to the entity. A
   /// previous owner that leaves during a transfer does not affect it.
-  /// Peer IDs are never reused, so a client that reconnects can reclaim an
-  /// entity kept with [OwnerLeftPolicy.keep] only through a transfer.
+  /// Peer IDs are never reused, so a client that joins again as a new peer
+  /// can reclaim an entity kept with [OwnerLeftPolicy.keep] only through a
+  /// transfer. A client that resumes keeps its entities instead; see
+  /// [SessionTimeouts.resume].
   ///
   /// The owner of a replicated entity always sees it. The host first shows
   /// the entity, and its ancestors, to a client [owner] that does not see
@@ -1010,7 +1082,8 @@ final class MultiplayerSession {
   ///
   /// The host shows or hides the entity for [peer] at once. A client keeps
   /// its own visibility of the entity until it leaves or the entity
-  /// despawns. It always sees the entities that it owns or is the authority
+  /// despawns, including while it is suspended, when the host shows or
+  /// hides the entity once the client resumes. It always sees the entities that it owns or is the authority
   /// of, and never an entity whose parent it does not see; see
   /// [isVisibleTo].
   ///
@@ -1273,10 +1346,16 @@ final class MultiplayerSession {
     }
   }
 
-  /// Removes the client [peer], telling it that it was kicked.
+  /// Removes the client [peer], telling it that it was kicked. A suspended
+  /// client leaves at once, without being told.
   ///
   /// Returns whether [peer] was a client of this host.
   bool kick(PeerId peer) {
+    if (_isHost && _suspended.containsKey(peer)) {
+      _suspended.remove(peer);
+      _leave(peer, DisconnectReason.kicked);
+      return true;
+    }
     final remote = _isHost ? _peers[peer] : null;
     if (remote == null) return false;
     _drop(remote, DisconnectReason.kicked, notify: true);
@@ -1294,6 +1373,10 @@ final class MultiplayerSession {
       for (final remote in _remotes.values.toList()) {
         _drop(remote, DisconnectReason.closed, release: false);
       }
+      for (final peer in _suspended.keys.toList()) {
+        _suspended.remove(peer);
+        _leave(peer, DisconnectReason.closed, release: false);
+      }
     }
     _disconnect(DisconnectReason.closed);
   }
@@ -1307,6 +1390,8 @@ final class MultiplayerSession {
     _isHost = isHost;
     _rejectionReason = null;
     _joinRequest = null;
+    _ticket = null;
+    _suspended.clear();
     _revision = 0;
     _nextClient = 2;
     _nextGeneration = 1;
@@ -1372,9 +1457,16 @@ final class MultiplayerSession {
       deadline: _joinDeadline,
     );
     remote.helloSentAt = _clock.now;
+    final ticket = _ticket;
     if (!_send(
       remote,
-      HelloMessage(fingerprint: _schema.fingerprint, request: _joinRequest),
+      HelloMessage(
+        fingerprint: _schema.fingerprint,
+        request: _joinRequest,
+        resume: ticket == null
+            ? null
+            : (peer: ticket.peer, token: ticket._token),
+      ),
     )) {
       return;
     }
@@ -1465,10 +1557,10 @@ final class MultiplayerSession {
         _pong(remote, sequence, null);
       case (
         _RemoteState.handshaking,
-        HelloMessage(:final fingerprint, :final request),
+        HelloMessage(:final fingerprint, :final request, :final resume),
       ):
         if (fingerprint == _schema.fingerprint) {
-          _requestAdmission(remote, request);
+          _requestAdmission(remote, request, resume);
         } else {
           _drop(remote, DisconnectReason.schemaMismatch, notify: true);
         }
@@ -1477,11 +1569,18 @@ final class MultiplayerSession {
               envelope.revision <= _revision:
         // The client acknowledges the latest revision it applied: its
         // baseline, or a later change sent while it installed the baseline.
+        final resumed = remote.resuming != null;
         remote
           ..state = _RemoteState.ready
-          ..deadline = null;
-        _emit(PeerReady(remote.peer!));
-        _membership.ready(remote);
+          ..deadline = null
+          ..resuming = null;
+        if (resumed) {
+          _emit(PeerResumed(remote.peer!));
+          _membership.resumed(remote);
+        } else {
+          _emit(PeerReady(remote.peer!));
+          _membership.ready(remote);
+        }
       case (_RemoteState.ready, RpcMessage message):
         final rpc = _schema.rpcDefinition(message.rpc);
         final exceeded = rpc == null
@@ -1573,7 +1672,13 @@ final class MultiplayerSession {
 
   /// Validates a hello before consulting application code. A reserved ID
   /// stays separate from membership until the decision is applied.
-  void _requestAdmission(_Remote remote, Object? wire) {
+  ///
+  /// A client that presents a valid [resume] token is resumed instead.
+  void _requestAdmission(
+    _Remote remote,
+    Object? wire,
+    ({PeerId peer, String token})? resume,
+  ) {
     final Object? data;
     try {
       final entry = _schema.joinRequest;
@@ -1588,6 +1693,7 @@ final class MultiplayerSession {
       _drop(remote, DisconnectReason.protocolViolation, notify: true);
       return;
     }
+    if (resume != null && _resume(remote, resume.peer, resume.token)) return;
     if (!admitting) {
       _drop(remote, DisconnectReason.notAdmitting, notify: true);
       return;
@@ -1670,20 +1776,61 @@ final class MultiplayerSession {
     }
   }
 
+  /// Resumes the suspended client [peer] on [remote], whose hello presented
+  /// [token]. Returns `false` if the client is to join as a new peer
+  /// instead.
+  ///
+  /// A client may reconnect before the host notices that its previous
+  /// connection broke, so a valid token for a client that is still
+  /// connected suspends that client first, closing its previous connection.
+  bool _resume(_Remote remote, PeerId peer, String token) {
+    if (timeouts.resume == null) return false;
+    final current = _peers[peer];
+    if (current != null &&
+        _acceptsToken(current.resuming?.tokens ?? [?current.token], token)) {
+      _drop(current, DisconnectReason.transportError);
+      // Replicating the suspension may have removed this client too.
+      if (!identical(_remotes[remote.connection], remote)) return true;
+    }
+    final suspension = _suspended[peer];
+    if (suspension == null || !suspension.accepts(token)) return false;
+    _suspended.remove(peer);
+    // The client numbers its inputs and samples from the start again.
+    for (final entity in registry.entities.toList()) {
+      if (entity.owner == peer) _states.ownerTransferred(entity, peer);
+      if (entity.authority == peer) _states.transferred(entity, peer);
+    }
+    remote
+      ..candidate = peer
+      ..state = _RemoteState.admitting
+      ..resuming = _Suspension(
+        // The client may not receive its new token.
+        tokens: {token},
+        deadline: suspension.deadline,
+        reason: suspension.reason,
+      );
+    _welcome(remote);
+    return true;
+  }
+
   void _welcome(_Remote remote) {
     final peer = remote.candidate!;
+    final resuming = remote.resuming != null;
     // The other clients learn about the new client first, so its baseline
-    // follows that change and leaves out any client removed meanwhile.
-    _membership.joined(peer);
+    // follows that change and leaves out any client removed meanwhile. A
+    // resuming client is already one of them.
+    if (!resuming) _membership.joined(peer);
     remote
       ..peer = peer
       ..generation = _nextGeneration++
       ..baseline = _revision
       ..state = _RemoteState.synchronizing
-      ..deadline = _clock.now + timeouts.bootstrap;
+      ..deadline = _clock.now + timeouts.bootstrap
+      ..token = timeouts.resume == null ? null : _tokens.next();
+    remote.resuming?.tokens.add(remote.token!);
     _accepted(remote);
     _peers[peer] = remote;
-    _emit(PeerJoined(peer));
+    if (!resuming) _emit(PeerJoined(peer));
     _visibility.joined(remote);
     // A filter may have removed the client or closed the session.
     if (!identical(_peers[peer], remote)) return;
@@ -1691,7 +1838,12 @@ final class MultiplayerSession {
     // client sees, and then their latest values.
     if (!_send(
           remote,
-          WelcomeMessage(peer: peer, epoch: _epoch!, time: _clock.now),
+          WelcomeMessage(
+            peer: peer,
+            epoch: _epoch!,
+            time: _clock.now,
+            resumeToken: remote.token,
+          ),
           revision: _revision,
         ) ||
         !_membership.sendBaseline(remote) ||
@@ -1717,9 +1869,17 @@ final class MultiplayerSession {
         _pong(remote, sequence, time);
       case (
             _RemoteState.handshaking,
-            WelcomeMessage(:final peer, :final epoch, :final time),
+            WelcomeMessage(
+              :final peer,
+              :final epoch,
+              :final time,
+              :final resumeToken,
+            ),
           )
           when envelope.generation > 0:
+        _ticket = resumeToken == null
+            ? null
+            : ResumeTicket._(peer, epoch, resumeToken);
         _hostClock.add(
           sentAt: remote.helloSentAt!,
           receivedAt: _clock.now,
@@ -1738,7 +1898,7 @@ final class MultiplayerSession {
         _setState(SessionState.synchronizing);
       case (
             _RemoteState.synchronizing,
-            PeerJoinedMessage() || PeerReadyMessage(),
+            PeerJoinedMessage() || PeerReadyMessage() || PeerSuspendedMessage(),
           )
           when envelope.revision == _revision:
         // A baseline record: a client that joined before this one.
@@ -1781,6 +1941,8 @@ final class MultiplayerSession {
         _RemoteState.installing || _RemoteState.ready,
         PeerJoinedMessage() ||
             PeerReadyMessage() ||
+            PeerSuspendedMessage() ||
+            PeerResumedMessage() ||
             PeerLeftMessage() ||
             SpawnMessage() ||
             DespawnMessage() ||
@@ -1796,6 +1958,8 @@ final class MultiplayerSession {
         final consistent = switch (envelope.message) {
           PeerJoinedMessage() ||
           PeerReadyMessage() ||
+          PeerSuspendedMessage() ||
+          PeerResumedMessage() ||
           PeerLeftMessage() => _membership.apply(envelope.message),
           SpawnMessage message => _spawns.applySpawn(
             message,
@@ -1918,6 +2082,15 @@ final class MultiplayerSession {
       }
       return;
     }
+    for (final MapEntry(key: peer, value: suspension)
+        in _suspended.entries.toList()) {
+      if (now < suspension.deadline ||
+          !identical(_suspended[peer], suspension)) {
+        continue;
+      }
+      _suspended.remove(peer);
+      _leave(peer, suspension.reason);
+    }
     final idle = timeouts.idle;
     for (final remote in _remotes.values.toList()) {
       final deadline = remote.deadline;
@@ -1935,10 +2108,8 @@ final class MultiplayerSession {
   /// Ends the connection to [remote] for [reason], first telling it why if
   /// [notify] is set and the reason can be stated in a goodbye.
   ///
-  /// On a client, this disconnects the session. On a host, it then tells the
-  /// remaining clients that the client left, applies the departed client's
-  /// [OwnerLeftPolicy] to its entities, and takes the authority of the
-  /// remaining entities that the client was the authority of, unless
+  /// On a client, this disconnects the session. On a host, it then suspends
+  /// a client that may resume, or else removes it with [_leave], unless
   /// [release] is false because the whole session is closing.
   void _drop(
     _Remote remote,
@@ -1963,17 +2134,66 @@ final class MultiplayerSession {
     }
     _remotes.remove(remote.connection);
     final peer = remote.peer;
-    if (peer != null) {
-      _peers.remove(peer);
-      _emit(PeerLeft(peer, reason));
-      _authorities.forget(peer);
-      _ownership.forget(peer);
-      _visibility.left(peer);
-      if (release) {
-        _membership.left(peer, reason);
-        _spawns.peerLeft(peer);
-        _authorities.reclaim(peer);
-      }
+    if (peer == null) return;
+    _peers.remove(peer);
+    final resume = timeouts.resume;
+    final resuming = remote.resuming;
+    if (release &&
+        resume != null &&
+        (reason == DisconnectReason.timeout ||
+            reason == DisconnectReason.transportError) &&
+        (remote.state == _RemoteState.ready || resuming != null)) {
+      _suspend(
+        peer,
+        resuming ??
+            _Suspension(
+              tokens: {remote.token!},
+              deadline: _clock.now + resume,
+              reason: reason,
+            ),
+        announce: resuming == null,
+      );
+    } else {
+      _leave(peer, reason, release: release);
+    }
+  }
+
+  /// Keeps the client [peer], whose connection the host lost, for it to
+  /// resume until [suspension] ends, reporting the suspension if
+  /// [announce]. A client that loses its connection again while it resumes
+  /// is still suspended for the other peers, and keeps its deadline.
+  ///
+  /// The client is no longer connected: it sees no entities, and the host
+  /// no longer awaits its acknowledgements, as the baseline that it resumes
+  /// with holds the current owners and authorities. Everything else that
+  /// belongs to the client stays as it is.
+  void _suspend(PeerId peer, _Suspension suspension, {required bool announce}) {
+    _suspended[peer] = suspension;
+    _authorities.forget(peer);
+    _ownership.forget(peer);
+    _visibility.suspended(peer);
+    if (!announce) return;
+    _emit(PeerSuspended(peer, suspension.reason));
+    _membership.suspended(peer, suspension.reason);
+  }
+
+  /// Removes the client [peer], which left for [reason] and is neither
+  /// connected nor suspended any longer.
+  ///
+  /// Unless [release] is false because the whole session is closing, it
+  /// then tells the remaining clients that the client left, applies the
+  /// departed client's [OwnerLeftPolicy] to its entities, and takes the
+  /// authority of the remaining entities that the client was the authority
+  /// of.
+  void _leave(PeerId peer, DisconnectReason reason, {bool release = true}) {
+    _emit(PeerLeft(peer, reason));
+    _authorities.forget(peer);
+    _ownership.forget(peer);
+    _visibility.left(peer);
+    if (release) {
+      _membership.left(peer, reason);
+      _spawns.peerLeft(peer);
+      _authorities.reclaim(peer);
     }
   }
 
@@ -1981,6 +2201,12 @@ final class MultiplayerSession {
     final peer = _peer;
     if (peer == null) return;
     _peer = null;
+    _suspended.clear();
+    // A client that lost its connection may still resume its peer.
+    if (reason != DisconnectReason.timeout &&
+        reason != DisconnectReason.transportError) {
+      _ticket = null;
+    }
     _batches.clear();
     peer.close();
     _remotes.clear();
@@ -2150,6 +2376,13 @@ final class _Remote {
   PeerId? candidate;
   Admission? admission;
   AdmissionFailed? admissionFailure;
+
+  /// On a host that resumes clients, the token that it gave this client.
+  String? token;
+
+  /// On a host, while this client resumes until it is ready again, the
+  /// suspension that it resumes from.
+  _Suspension? resuming;
   var generation = 0;
 
   /// The revision of the baseline that the host welcomed a client with.

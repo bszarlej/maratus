@@ -109,7 +109,8 @@ its transport. Bind local entities again after starting a new session.
 A transport connection is not gameplay readiness. Joining clients receive the
 current entities and state, apply subsequent changes, and finish loading their
 attachments before becoming ready. Transient RPCs are not replayed to late
-joiners. Rejoining starts a fresh synchronization with a new peer identity.
+joiners. Rejoining starts a fresh synchronization with a new peer identity,
+unless the client [resumes](#resuming-after-a-connection-loss) its previous one.
 
 Drain `session.poll()` during updates to handle lifecycle events and errors:
 
@@ -117,6 +118,7 @@ Drain `session.poll()` during updates to handle lifecycle events and errors:
 | ----- | ------- |
 | `SessionStateChanged` | The local session changed state; includes a disconnect reason when applicable. |
 | `PeerJoined`, `PeerReady`, `PeerLeft` | A client was admitted, finished synchronizing, or left. |
+| `PeerSuspended`, `PeerResumed` | The host lost a client's connection and waits for it, or the client resumed. |
 | `RpcRejected`, `RpcHandlerFailed` | An RPC was rejected or its handler failed. |
 | `InputRejected` | The host ignored inputs from a client that does not own the entity, or that it does not predict. |
 | `SpawnHandlerFailed`, `PropertySyncFailed`, `AdmissionFailed`, `VisibilityFilterFailed` | A local spawn, property, prediction step, admission, or visibility callback failed. |
@@ -156,6 +158,62 @@ final session = MultiplayerSession(
 
 The ping interval must be shorter than the idle timeout. To send no pings, with
 `pingInterval: null`, also disable the idle timeout.
+
+### Resuming after a connection loss
+
+By default, a client whose connection breaks leaves at once, and its entities
+follow their `OwnerLeftPolicy`. A Wi-Fi handover or a switch to mobile data then
+removes the player from the game. Set `SessionTimeouts.resume` on the host to
+keep such a client for a while instead:
+
+```dart
+final host = MultiplayerSession(
+  schema: schema,
+  timeouts: const SessionTimeouts(resume: Duration(seconds: 15)),
+)..host(peer);
+```
+
+When a ready client's connection times out or fails, the host suspends it and
+reports `PeerSuspended` on every peer. The client keeps its peer ID, the
+entities it owns or is the authority of, and its visibility settings. Its
+entities stay where they are, and nothing is despawned. While suspended, the
+client is not ready, so RPCs addressed to it are rejected, and no state is
+queued for it. A client that closes its session or is kicked leaves at once.
+
+The host gives each client a `ResumeTicket` when it welcomes it. After losing
+its connection, the client keeps the ticket in `session.resumeTicket` and joins
+again with it over a new transport:
+
+```dart
+for (var event = session.poll(); event != null; event = session.poll()) {
+  if (event case SessionStateChanged(state: SessionState.disconnected)
+      when session.resumeTicket != null) {
+    // Show "Reconnecting…", then join again, for example after a short delay.
+    session.join(
+      connectToHost(),
+      request: joinRequest,
+      resume: session.resumeTicket,
+    );
+  }
+}
+```
+
+A failed attempt that times out or cannot connect keeps the ticket, so the
+client can try again until the host's resume timeout passes.
+
+If the host still holds the peer, it admits the client without
+`onJoinRequest`, even while `admitting` is `false`, and sends it the current
+entities and state, as for a late joiner. The client continues as the same peer,
+and every peer reports `PeerResumed` once it is ready. The client starts from an
+empty registry and spawns its entities again, as on any join, with their state
+as the host has it.
+
+A client that comes back after the resume timeout, or whose ticket the host
+does not accept, joins as a new peer. The suspended client then leaves when its
+time is up: every peer reports `PeerLeft`, and its entities follow their
+`OwnerLeftPolicy`. Each ticket resumes a client once; a resumed client receives
+a new one. A client that reconnects before the host notices that its old
+connection broke takes over its peer from that connection.
 
 ### Host time
 

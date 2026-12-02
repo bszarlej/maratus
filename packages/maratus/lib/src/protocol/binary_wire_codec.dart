@@ -50,6 +50,8 @@ final class BinaryWireCodec implements WireCodec {
     'input',
     'ownership',
     'ownership_ack',
+    'peer_suspended',
+    'peer_resumed',
   ];
   static const _keys = [
     'e',
@@ -65,6 +67,7 @@ final class BinaryWireCodec implements WireCodec {
     'c',
     'j',
     'i',
+    'r',
   ];
 
   @override

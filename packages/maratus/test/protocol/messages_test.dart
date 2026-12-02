@@ -27,6 +27,8 @@ void main() {
         'input': 'input',
         'ownership': 'ownership',
         'ownershipAck': 'ownership_ack',
+        'peerSuspended': 'peer_suspended',
+        'peerResumed': 'peer_resumed',
       },
     );
   });
