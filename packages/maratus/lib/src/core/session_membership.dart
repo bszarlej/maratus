@@ -111,6 +111,7 @@ final class _SessionMembership {
         DisconnectReason.schemaMismatch ||
         DisconnectReason.protocolViolation => DepartureReason.protocolViolation,
         DisconnectReason.transportError => DepartureReason.transportError,
+        DisconnectReason.rateLimited => DepartureReason.rateLimited,
       };
 
   /// The reason that a client reports for another client that left for
@@ -123,5 +124,6 @@ final class _SessionMembership {
         DepartureReason.bootstrapFailed => DisconnectReason.bootstrapFailed,
         DepartureReason.protocolViolation => DisconnectReason.protocolViolation,
         DepartureReason.transportError => DisconnectReason.transportError,
+        DepartureReason.rateLimited => DisconnectReason.rateLimited,
       };
 }

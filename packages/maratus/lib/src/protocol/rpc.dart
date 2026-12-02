@@ -1,5 +1,6 @@
 import '../transport/multiplayer_peer.dart';
 import 'identifiers.dart';
+import 'rate_limit.dart';
 import 'value_codec.dart';
 
 /// Which peers may invoke an RPC on an entity.
@@ -73,6 +74,7 @@ final class Rpc<T> {
   ///
   /// [caller] controls permission, [target] selects destinations, and [local]
   /// controls whether the caller executes when it is a selected destination.
+  /// [rateLimit] bounds how often the host accepts calls from each client.
   const Rpc({
     required this.id,
     required this.codec,
@@ -81,6 +83,7 @@ final class Rpc<T> {
     this.local = RpcLocal.exclude,
     this.deliveryMode = DeliveryMode.reliable,
     this.channel = 0,
+    this.rateLimit,
   });
 
   /// The stable method identifier, independent of Dart names or object hashes.
@@ -108,4 +111,13 @@ final class Rpc<T> {
   /// Ordering guarantees apply within a channel. Registration rejects
   /// negative channels, and the session validates transport support.
   final int channel;
+
+  /// How often the host accepts calls of this RPC from each client, or
+  /// `null`, the default, for no limit of its own.
+  ///
+  /// Calls also count toward [ClientRateLimits.rpcs]. Neither limit applies
+  /// to the host's own calls, or to the calls that the host delivers on a
+  /// client's behalf. A client applies both to its own calls before sending
+  /// them, so an honest client never exceeds them at the time of sending.
+  final RateLimit? rateLimit;
 }

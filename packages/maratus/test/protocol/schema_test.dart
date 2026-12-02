@@ -536,6 +536,74 @@ void main() {
       },
     );
 
+    test('retains rate limits of RPCs and clients', () {
+      const chat = RateLimit(
+        2,
+        Duration(seconds: 1),
+        burst: 5,
+        action: RateLimitAction.disconnect,
+      );
+      const limits = ClientRateLimits(
+        rpcs: RateLimit(30, Duration(seconds: 1)),
+        statePerEntity: RateLimit(60, Duration(seconds: 1)),
+      );
+      final builder = ProtocolSchemaBuilder()..setClientRateLimits(limits);
+      final rpc = builder.addRpc(
+        const RpcId('chat'),
+        const IntCodec(),
+        rateLimit: chat,
+      );
+      final schema = builder.build();
+
+      expect(rpc.rateLimit, same(chat));
+      expect(chat.burst, 5);
+      expect(limits.rpcs!.burst, 30);
+      expect(limits.rpcs!.action, RateLimitAction.drop);
+      expect(schema.rpcDefinition(rpc.id)!.rateLimit, same(chat));
+      expect(schema.clientRateLimits, same(limits));
+      expect(ProtocolSchemaBuilder().build().clientRateLimits.rpcs, isNull);
+      expect(() => builder.setClientRateLimits(limits), throwsStateError);
+    });
+
+    test('rejects invalid rate limits without retaining them', () {
+      const second = Duration(seconds: 1);
+      for (final limit in [
+        const RateLimit(0, second),
+        const RateLimit(1, Duration.zero),
+        const RateLimit(1, Duration(microseconds: -1)),
+        const RateLimit(1, second, burst: 0),
+        const RateLimit(1, Duration(days: 365 * 1000), burst: 1000),
+        const RateLimit(0x10000000000000, second),
+      ]) {
+        final builder = ProtocolSchemaBuilder();
+        final empty = builder.build().fingerprint;
+        expect(
+          () => builder.addRpc(
+            const RpcId('chat'),
+            const IntCodec(),
+            rateLimit: limit,
+          ),
+          throwsArgumentError,
+          reason: '$limit',
+        );
+        expect(
+          () => builder.setClientRateLimits(ClientRateLimits(rpcs: limit)),
+          throwsArgumentError,
+          reason: '$limit',
+        );
+        expect(
+          () => builder.setClientRateLimits(
+            ClientRateLimits(statePerEntity: limit),
+          ),
+          throwsArgumentError,
+          reason: '$limit',
+        );
+        expect(builder.build().rpcDefinition(const RpcId('chat')), isNull);
+        expect(builder.build().fingerprint, empty);
+        builder.setClientRateLimits(const ClientRateLimits());
+      }
+    });
+
     test('lists static entities in identifier order', () {
       final builder = ProtocolSchemaBuilder();
       final level = builder.addStaticEntity(const StaticEntityId('level'));
@@ -961,6 +1029,85 @@ void main() {
         expect(fingerprints.add(forInput(mode: mode)), isTrue, reason: '$mode');
       }
       expect(fingerprints.add(forInput(channel: 1)), isTrue);
+    });
+
+    test('describes rate limits only where they are set', () {
+      final schema =
+          (ProtocolSchemaBuilder()
+                ..addRpc(
+                  const RpcId('chat'),
+                  const IntCodec(),
+                  rateLimit: const RateLimit(
+                    2,
+                    Duration(seconds: 1),
+                    burst: 5,
+                    action: RateLimitAction.disconnect,
+                  ),
+                )
+                ..addRpc(const RpcId('ping'), const IntCodec())
+                ..setClientRateLimits(
+                  const ClientRateLimits(
+                    statePerEntity: RateLimit(60, Duration(seconds: 1)),
+                  ),
+                ))
+              .build();
+      // Schemas without rate limits keep their description.
+      const canonical =
+          '{"format":5,"spawnTypes":[],'
+          '"rpcs":[["chat","int","any","host","exclude","reliable",0,'
+          '[2,1000000,5,"disconnect"]],'
+          '["ping","int","any","host","exclude","reliable",0]],'
+          '"fields":[],"staticEntities":[],"joinRequest":null,'
+          '"stateLimit":[60,1000000,60,"drop"]}';
+
+      expect(
+        schema.fingerprint,
+        sha256.convert(utf8.encode(canonical)).toString(),
+      );
+    });
+
+    test('changes independently with each rate limit setting', () {
+      const base = RateLimit(10, Duration(seconds: 1));
+      final variants = [
+        base,
+        const RateLimit(11, Duration(seconds: 1)),
+        const RateLimit(10, Duration(seconds: 2)),
+        const RateLimit(10, Duration(seconds: 1), burst: 11),
+        const RateLimit(
+          10,
+          Duration(seconds: 1),
+          action: RateLimitAction.disconnect,
+        ),
+      ];
+      final fingerprints = <String>{fingerprintOf([])};
+      for (final limit in variants) {
+        for (final registration in <void Function(ProtocolSchemaBuilder)>[
+          (b) =>
+              b.addRpc(const RpcId('ping'), const IntCodec(), rateLimit: limit),
+          (b) => b.setClientRateLimits(ClientRateLimits(rpcs: limit)),
+          (b) => b.setClientRateLimits(ClientRateLimits(statePerEntity: limit)),
+        ]) {
+          expect(
+            fingerprints.add(fingerprintOf([registration])),
+            isTrue,
+            reason: '$limit',
+          );
+        }
+      }
+      expect(
+        fingerprintOf([
+          (b) => b.setClientRateLimits(const ClientRateLimits(rpcs: base)),
+        ]),
+        fingerprintOf([
+          (b) => b.setClientRateLimits(
+            const ClientRateLimits(rpcs: RateLimit(10, Duration(seconds: 1))),
+          ),
+        ]),
+      );
+      expect(
+        fingerprintOf([(b) => b.setClientRateLimits(const ClientRateLimits())]),
+        fingerprintOf([]),
+      );
     });
 
     test('changes with the writer of a field', () {

@@ -43,6 +43,7 @@ void main() {
         'protocolViolation': 'violation',
         'rejected': 'rejected',
         'notAdmitting': 'not_admitting',
+        'rateLimited': 'rate_limited',
       },
     );
   });
@@ -57,6 +58,7 @@ void main() {
         'bootstrapFailed': 'bootstrap',
         'protocolViolation': 'violation',
         'transportError': 'transport',
+        'rateLimited': 'rate_limited',
       },
     );
   });

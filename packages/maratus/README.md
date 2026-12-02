@@ -511,6 +511,72 @@ Browsers can join over WebSockets and host or join over WebRTC. WebSocket and
 ENet connections require a reachable host. See the WebRTC package guide for
 signaling and STUN/TURN configuration.
 
+## Rate limits
+
+A client can send as many RPCs and state messages as its connection carries,
+and the host decodes, validates, and handles each one. To bound that work, limit
+how often the host accepts them from each client:
+
+```dart
+final builder = ProtocolSchemaBuilder()
+  ..setClientRateLimits(
+    const ClientRateLimits(
+      // Every RPC a client calls, whichever its method.
+      rpcs: RateLimit(60, Duration(seconds: 1), burst: 120),
+      // The state messages a client sends for each entity it writes.
+      statePerEntity: RateLimit(30, Duration(seconds: 1), burst: 60),
+    ),
+  );
+final chat = builder.addRpc(
+  const RpcId('chat.message'),
+  const StringCodec(maxLength: 240),
+  target: RpcTarget.all,
+  // Two messages per second, after a burst of five.
+  rateLimit: const RateLimit(2, Duration(seconds: 1), burst: 5),
+);
+```
+
+`RateLimit(count, period, burst: burst)` gives each client an allowance of
+`burst` messages, which refills at `count` per `period`. Each limit counts per
+client, so one client exceeding it never affects another. A call counts toward
+both its RPC's own limit and the `rpcs` limit, including calls that the host
+then rejects for another reason. Only messages from clients count: the host's own calls,
+the calls it delivers on a client's behalf, and the state it sends are never
+limited. Input streams are not limited.
+
+Each limit's `action` decides what happens to a message over it:
+
+- `RateLimitAction.drop`, the default, ignores the message. The host reports
+  `RpcRejected` or `StateRejected` with `rateLimited`; the client stays
+  connected.
+- `RateLimitAction.disconnect` disconnects the client. It reports
+  `DisconnectReason.rateLimited`, and the host and other clients report
+  `PeerLeft` with the same reason.
+
+An honest client applies the RPC limits to its own calls: a call over a limit
+is not sent, `callRpc` returns `false`, and the client reports `RpcRejected`
+with `RpcRejection.rateLimited`. Clients do not hold back state, so choose
+`statePerEntity` to fit what they capture.
+
+To choose limits, start from the most that your game legitimately sends:
+
+- For an RPC, the fastest a player can trigger it, such as a fire rate. Give
+  `burst` room for input bursts, such as a key held down.
+- For `rpcs`, the sum over the RPCs that a client calls at the same time.
+- For `statePerEntity`, one message per capture interval for each delivery mode
+  and channel among the fields a client writes: 20 per second for one reliable
+  group at the default 50 ms interval. Large unreliable groups may split into
+  more messages. A congested client sends held state when its queue drains, so
+  leave burst room.
+
+The client spends its allowance when it sends a call, and the host when the call
+arrives. Network jitter can bunch calls that were sent evenly, so a client
+sending at the full rate can exceed the limit at the host. Keep each limit well
+above what your game sends, especially with `RateLimitAction.disconnect`.
+
+Rate limits are part of the schema fingerprint, so every peer must use the same
+limits.
+
 ## Protocol compatibility
 
 Peers must use compatible protocol versions and identical schema fingerprints.

@@ -6,6 +6,7 @@ import '../transport/multiplayer_peer.dart';
 import 'identifiers.dart';
 import 'input_stream.dart';
 import 'protocol_exception.dart';
+import 'rate_limit.dart';
 import 'rpc.dart';
 import 'spawn_type.dart';
 import 'static_entity.dart';
@@ -67,9 +68,9 @@ final class SchemaEntry<T> {
 ///
 /// A schema maps stable identifiers for spawn types, RPCs, synchronized
 /// fields, and input streams to the codecs of their values, declares the
-/// static entities that every session contains, and sets the codec of the
-/// data clients send when they join. Peers compare [fingerprint]s when
-/// connecting.
+/// static entities that every session contains, sets the codec of the
+/// data clients send when they join, and limits how often clients send
+/// messages. Peers compare [fingerprint]s when connecting.
 final class ProtocolSchema {
   ProtocolSchema._(
     this._spawnTypes,
@@ -82,6 +83,7 @@ final class ProtocolSchema {
     this._inputDefinitions,
     this._staticEntityDefinitions,
     this.joinRequest,
+    this.clientRateLimits,
   ) : staticEntities = List.unmodifiable([
         for (final id in _staticEntityDefinitions.keys.toList()..sort())
           _staticEntityDefinitions[id]!,
@@ -93,6 +95,7 @@ final class ProtocolSchema {
         _inputDefinitions,
         _staticEntityDefinitions.keys,
         joinRequest,
+        clientRateLimits,
       );
 
   final Map<String, SchemaEntry<Object?>> _spawnTypes;
@@ -119,11 +122,16 @@ final class ProtocolSchema {
   /// decodes and validates it before deciding whether to admit the client.
   final SchemaEntry<Object?>? joinRequest;
 
+  /// The limits that a host applies to the messages of each client across
+  /// the schema. Each RPC can also have its own [Rpc.rateLimit].
+  final ClientRateLimits clientRateLimits;
+
   /// A SHA-256 digest, in lowercase hexadecimal, of every identifier and
   /// codec descriptor in this schema, including each RPC's caller, target,
-  /// and local-invocation policies, every RPC's, field's, and input stream's
-  /// delivery mode and channel, each field's writer, each input stream's
-  /// tick, the static entities, and the join request codec.
+  /// and local-invocation policies and rate limit, every RPC's, field's, and
+  /// input stream's delivery mode and channel, each field's writer, each
+  /// input stream's tick, the static entities, the join request codec, and
+  /// the client rate limits.
   ///
   /// Equal registrations produce equal fingerprints on every platform,
   /// regardless of the order in which they were registered.
@@ -201,7 +209,14 @@ final class ProtocolSchema {
     Map<String, InputStream<Object?>> inputs,
     Iterable<String> staticEntities,
     SchemaEntry<Object?>? joinRequest,
+    ClientRateLimits clientRateLimits,
   ) {
+    List<Object> limit(RateLimit limit) => [
+      limit.count,
+      limit.period.inMicroseconds,
+      limit.burst,
+      limit.action.code,
+    ];
     List<List<String>> describe(Map<String, SchemaEntry<Object?>> entries) => [
       for (final id in entries.keys.toList()..sort())
         [id, entries[id]!.codec.descriptor],
@@ -220,6 +235,9 @@ final class ProtocolSchema {
             rpcs[id]!.local.code,
             rpcs[id]!.deliveryMode.name,
             rpcs[id]!.channel,
+            // Unlimited RPCs keep the description they had before RPCs
+            // could be limited.
+            if (rpcs[id]!.rateLimit case final rateLimit?) limit(rateLimit),
           ],
       ],
       'fields': [
@@ -250,6 +268,9 @@ final class ProtocolSchema {
         ],
       'staticEntities': staticEntities.toList()..sort(),
       'joinRequest': joinRequest?.codec.descriptor,
+      if (clientRateLimits.rpcs case final rpcs?) 'rpcLimit': limit(rpcs),
+      if (clientRateLimits.statePerEntity case final state?)
+        'stateLimit': limit(state),
     });
     return sha256.convert(utf8.encode(canonical)).toString();
   }
@@ -267,6 +288,7 @@ final class ProtocolSchemaBuilder {
   final _inputDefinitions = <String, InputStream<Object?>>{};
   final _staticEntities = <String, StaticEntity>{};
   SchemaEntry<Object?>? _joinRequest;
+  ClientRateLimits? _clientRateLimits;
 
   /// Registers spawn type [id] with the [codec] for its construction data
   /// and returns its handle.
@@ -295,11 +317,13 @@ final class ProtocolSchemaBuilder {
   ///
   /// [caller] controls permission independently of the destinations selected by
   /// [target]. [local] controls execution when the caller is a selected target.
-  /// All three policies, [deliveryMode], and [channel] are included in the
-  /// schema fingerprint.
+  /// [rateLimit] bounds how often the host accepts calls from each client.
+  /// All three policies, [deliveryMode], [channel], and [rateLimit] are
+  /// included in the schema fingerprint.
   ///
   /// Throws an [ArgumentError] if [id] is not a valid identifier or is
-  /// already registered as an RPC, or [channel] is negative.
+  /// already registered as an RPC, [channel] is negative, or [rateLimit] is
+  /// not valid.
   Rpc<T> addRpc<T>(
     RpcId id,
     ValueCodec<T> codec, {
@@ -308,6 +332,7 @@ final class ProtocolSchemaBuilder {
     RpcLocal local = RpcLocal.exclude,
     DeliveryMode deliveryMode = DeliveryMode.reliable,
     int channel = 0,
+    RateLimit? rateLimit,
   }) => addRpcDefinition(
     Rpc<T>(
       id: id,
@@ -317,6 +342,7 @@ final class ProtocolSchemaBuilder {
       local: local,
       deliveryMode: deliveryMode,
       channel: channel,
+      rateLimit: rateLimit,
     ),
   );
 
@@ -328,9 +354,11 @@ final class ProtocolSchemaBuilder {
   /// and policies to [addRpc].
   ///
   /// Throws an [ArgumentError] if the identifier of [rpc] is not valid or is
-  /// already registered as an RPC, or its channel is negative.
+  /// already registered as an RPC, its channel is negative, or its rate
+  /// limit is not valid.
   Rpc<T> addRpcDefinition<T>(Rpc<T> rpc) {
     _checkChannel(rpc.channel);
+    if (rpc.rateLimit case final limit?) _checkRateLimit(limit, 'rateLimit');
     _add(_rpcs, 'RPC', rpc.id.value, rpc.codec);
     _rpcDefinitions[rpc.id.value] = rpc;
     return rpc;
@@ -470,6 +498,26 @@ final class ProtocolSchemaBuilder {
     _joinRequest = SchemaEntry<T>._('join request', codec);
   }
 
+  /// Sets the [limits] that a host applies to the messages of each client
+  /// across the schema: to all of its RPCs together, and to its state
+  /// messages for each entity. Both are included in the schema fingerprint.
+  ///
+  /// Without client rate limits, only the [Rpc.rateLimit] of each RPC
+  /// applies.
+  ///
+  /// Throws a [StateError] if client rate limits are already set, and an
+  /// [ArgumentError] if a limit is not valid.
+  void setClientRateLimits(ClientRateLimits limits) {
+    if (_clientRateLimits != null) {
+      throw StateError('The client rate limits are already set.');
+    }
+    if (limits.rpcs case final rpcs?) _checkRateLimit(rpcs, 'rpcs');
+    if (limits.statePerEntity case final state?) {
+      _checkRateLimit(state, 'statePerEntity');
+    }
+    _clientRateLimits = limits;
+  }
+
   /// Creates a schema from the registrations made so far.
   ProtocolSchema build() => ProtocolSchema._(
     Map.of(_spawnTypes),
@@ -482,6 +530,7 @@ final class ProtocolSchemaBuilder {
     Map.of(_inputDefinitions),
     Map.of(_staticEntities),
     _joinRequest,
+    _clientRateLimits ?? const ClientRateLimits(),
   );
 
   static void _add<T>(
@@ -497,6 +546,25 @@ final class ProtocolSchemaBuilder {
       throw ArgumentError.value(id, 'id', 'is already registered as a $kind');
     }
     entries[id] = SchemaEntry<T>._(id, codec);
+  }
+
+  /// Half the largest integer that stays exact where integers are doubles,
+  /// as on the web, so that refilling an allowance, measured in
+  /// microsecond-messages, stays exact too.
+  static const _maxAllowance = 0xFFFFFFFFFFFFF;
+
+  static void _checkRateLimit(RateLimit limit, String name) {
+    final period = limit.period.inMicroseconds;
+    if (limit.count <= 0 || period <= 0 || limit.burst <= 0) {
+      throw ArgumentError.value(
+        limit,
+        name,
+        'count, period, and burst must be positive',
+      );
+    }
+    if (period > _maxAllowance ~/ limit.burst || limit.count > _maxAllowance) {
+      throw ArgumentError.value(limit, name, 'is too large');
+    }
   }
 
   static void _checkChannel(int channel) {

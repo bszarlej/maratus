@@ -217,7 +217,10 @@ enum GoodbyeReason {
   rejected('rejected'),
 
   /// The host is not admitting new clients.
-  notAdmitting('not_admitting');
+  notAdmitting('not_admitting'),
+
+  /// The client sent messages faster than a rate limit of the schema allows.
+  rateLimited('rate_limited');
 
   const GoodbyeReason(this.code);
 
@@ -324,7 +327,10 @@ enum DepartureReason {
   protocolViolation('violation'),
 
   /// The client's connection failed.
-  transportError('transport');
+  transportError('transport'),
+
+  /// The client sent messages faster than a rate limit of the schema allows.
+  rateLimited('rate_limited');
 
   const DepartureReason(this.code);
 
