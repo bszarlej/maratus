@@ -326,6 +326,29 @@ void main() {
       expect(harness.avatar(host, entity).aim, 9);
     });
 
+    test('continues from the owned state that the host kept', () {
+      final harness = _Harness();
+      final host = harness.host;
+      final client = harness.join();
+      final entity = harness.spawn(client.localPeer!);
+      harness.avatar(client, entity).aim = 5;
+      harness.tick();
+      harness.tick();
+      expect(harness.avatar(host, entity).aim, 5);
+
+      harness.lose(client);
+      harness.resume(client);
+      harness.tick();
+      harness.tick();
+
+      final events = [
+        for (var e = client.poll(); e != null; e = client.poll()) e,
+      ];
+      expect(events, isNot(contains(isA<StateRejected>())));
+      expect(harness.avatar(client, entity).aim, 5);
+      expect(harness.avatar(host, entity).aim, 5);
+    });
+
     test('receives no RPCs or state while suspended, and none queues', () {
       final harness = _Harness();
       final host = harness.host;

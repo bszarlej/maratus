@@ -783,13 +783,20 @@ final class _StateReplicator {
       final byAuthority = _byAuthority(field);
       if (byAuthority ? transferring : transferringOwner) continue;
       final writer = _writer(entity, field);
-      if (session._isHost ? writer != sender : writer == local) {
+      // Until it is ready, a client writes nothing, so it takes the host's
+      // values even for fields it writes, such as a resumed owner's.
+      if (session._isHost
+          ? writer != sender
+          : writer == local && session._state == SessionState.ready) {
         _reject(
           entity.id,
           sender,
           byAuthority ? StateRejection.notAuthority : StateRejection.notOwner,
         );
         return;
+      }
+      if (!session._isHost && writer == local) {
+        _catchUp(entity, writerOf(field), true);
       }
       fields.add(field);
     }
