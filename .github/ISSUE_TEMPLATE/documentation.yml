@@ -1,0 +1,26 @@
+name: Documentation
+description: Report missing, unclear, or incorrect documentation.
+labels: [documentation]
+body:
+  - type: input
+    id: location
+    attributes:
+      label: Location
+      description: >-
+        A link to the README, API docs page, or example the issue is about.
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is missing, unclear, or wrong?
+    validations:
+      required: true
+
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested change
+      description: How the documentation could be improved.

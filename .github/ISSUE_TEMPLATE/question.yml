@@ -1,0 +1,27 @@
+name: Question
+description: Ask how to use maratus.
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Please check the
+        [core API guide](https://github.com/bszarlej/maratus/blob/master/packages/maratus/README.md),
+        the [Flame setup guide](https://github.com/bszarlej/maratus/blob/master/packages/maratus_flame/README.md),
+        and the [examples](https://github.com/bszarlej/maratus/tree/master/examples)
+        first.
+
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What are you trying to do, and what have you tried so far?
+    validations:
+      required: true
+
+  - type: textarea
+    id: code
+    attributes:
+      label: Code
+      description: A relevant code sample, if any.
+      render: dart

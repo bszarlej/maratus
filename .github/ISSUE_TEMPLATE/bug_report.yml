@@ -1,0 +1,97 @@
+name: Bug report
+description: Report something that does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Thanks for reporting a bug. Please search the
+        [existing issues](https://github.com/bszarlej/maratus/issues) first.
+
+  - type: dropdown
+    id: packages
+    attributes:
+      label: Affected packages
+      multiple: true
+      options:
+        - maratus
+        - maratus_flame
+        - maratus_enet
+        - maratus_webrtc
+        - maratus_annotations
+        - maratus_generator
+        - Not sure
+    validations:
+      required: true
+
+  - type: input
+    id: versions
+    attributes:
+      label: Package versions
+      description: The versions of the affected packages, from `pubspec.lock`.
+      placeholder: maratus 0.4.0, maratus_flame 0.1.5
+    validations:
+      required: true
+
+  - type: dropdown
+    id: transport
+    attributes:
+      label: Transport
+      multiple: true
+      options:
+        - WebSocket
+        - ENet
+        - WebRTC
+        - In-memory
+        - Custom
+        - Not applicable
+
+  - type: dropdown
+    id: role
+    attributes:
+      label: Where it happens
+      description: The side of the session on which the problem shows up.
+      multiple: true
+      options:
+        - Host
+        - Client
+        - Both
+        - Code generation
+        - Not sure
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened
+      description: Describe the bug and what you expected to happen instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: >-
+        A minimal code sample or steps that reproduce the problem. A reproduction
+        over the in-memory transport is ideal where possible.
+      render: dart
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and stack traces
+      description: Any relevant output. It is formatted as code automatically.
+      render: shell
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: >-
+        The output of `flutter --version` or `dart --version`, and the platforms
+        of the host and clients (for example Windows host, Chrome client).
+      render: shell
+    validations:
+      required: true

@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://github.com/bszarlej/maratus#readme
+    about: Package overview, transports, and examples.
