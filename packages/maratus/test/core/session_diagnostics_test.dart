@@ -251,7 +251,10 @@ void main() {
     });
 
     test('a session without pings still answers them', () {
-      final harness = _Harness(pingInterval: null);
+      final harness = _Harness(
+        timeouts: const SessionTimeouts(idle: null),
+        pingInterval: null,
+      );
       final raw = harness.rawClient();
       harness.settle();
       raw.hello();
@@ -531,16 +534,20 @@ void main() {
   });
 
   group('idle timeout', () {
-    const timeouts = SessionTimeouts(idle: Duration(seconds: 3));
+    const configured = SessionTimeouts(idle: Duration(seconds: 3));
+
+    test('defaults to 10 seconds', () {
+      expect(const SessionTimeouts().idle, _second * 10);
+    });
 
     test('a host drops a client that stops sending', () {
-      final harness = _Harness(timeouts: timeouts);
+      final harness = _Harness();
       final (client, _) = harness.join();
       harness.settle();
       final peer = client.localPeer!;
       _drain(harness.host);
 
-      harness.advance(_ms * 2900, step: _ms * 100, stalled: {client});
+      harness.advance(_ms * 9900, step: _ms * 100, stalled: {client});
       expect(harness.host.peers, [peer]);
       harness.advance(_ms * 100, step: _ms * 100, stalled: {client});
 
@@ -552,11 +559,13 @@ void main() {
 
     test('a client leaves a host that stops sending', () {
       final harness = _Harness();
-      final (client, _) = harness.join(timeouts: timeouts);
+      final (client, _) = harness.join();
       harness.settle();
       final peer = client.localPeer!;
 
-      harness.advance(_second * 3, step: _ms * 100, stalled: {harness.host});
+      harness.advance(_ms * 9900, step: _ms * 100, stalled: {harness.host});
+      expect(client.state, SessionState.ready);
+      harness.advance(_ms * 100, step: _ms * 100, stalled: {harness.host});
 
       expect(client.disconnectReason, DisconnectReason.timeout);
       _drain(harness.host);
@@ -565,25 +574,42 @@ void main() {
     });
 
     test('pings keep updating peers connected', () {
-      final harness = _Harness(timeouts: timeouts);
-      final (client, _) = harness.join(timeouts: timeouts);
+      final harness = _Harness();
+      final (client, _) = harness.join();
       harness.settle();
 
-      harness.advance(_second * 10, step: _ms * 100);
+      harness.advance(_second * 60, step: _ms * 100);
 
       expect(client.state, SessionState.ready);
       expect(harness.host.isReady(client.localPeer!), isTrue);
       expect(harness.host.diagnostics.peers.single.roundTripTime, _ms * 200);
     });
 
-    test('is disabled by default', () {
-      final harness = _Harness();
-      final (client, _) = harness.join();
+    test('can be shortened', () {
+      final harness = _Harness(timeouts: configured);
+      final (client, _) = harness.join(timeouts: configured);
+      harness.settle();
+      final peer = client.localPeer!;
+      _drain(harness.host);
+
+      harness.advance(_ms * 2900, step: _ms * 100, stalled: {client});
+      expect(harness.host.peers, [peer]);
+      harness.advance(_ms * 100, step: _ms * 100, stalled: {client});
+
+      expect(_drain(harness.host), [PeerLeft(peer, DisconnectReason.timeout)]);
+    });
+
+    test('is disabled with null', () {
+      const disabled = SessionTimeouts(idle: null);
+      final harness = _Harness(timeouts: disabled);
+      final (client, _) = harness.join(timeouts: disabled);
       harness.settle();
 
       harness.advance(_second * 60, step: _second, stalled: {client});
 
       expect(harness.host.peers, [client.localPeer]);
+      harness.settle();
+      expect(client.state, SessionState.ready);
     });
 
     test('requires a positive timeout and a shorter ping interval', () {
@@ -591,9 +617,11 @@ void main() {
       for (final (timeouts, pingInterval) in [
         (const SessionTimeouts(idle: Duration.zero), _second),
         (SessionTimeouts(idle: -_ms), _second),
-        (timeouts, null),
-        (timeouts, _second * 3),
-        (timeouts, _second * 4),
+        (const SessionTimeouts(), null),
+        (const SessionTimeouts(), _second * 10),
+        (configured, null),
+        (configured, _second * 3),
+        (configured, _second * 4),
         (const SessionTimeouts(), Duration.zero),
         (const SessionTimeouts(), -_ms),
       ]) {
@@ -608,7 +636,11 @@ void main() {
         );
       }
       expect(
-        MultiplayerSession(schema: schema, pingInterval: null).pingInterval,
+        MultiplayerSession(
+          schema: schema,
+          timeouts: const SessionTimeouts(idle: null),
+          pingInterval: null,
+        ).pingInterval,
         isNull,
       );
     });

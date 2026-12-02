@@ -222,6 +222,12 @@ declares its prediction with annotations.
   before its children's gameplay updates, calls their `captureNetworkState`
   hooks, then captures outgoing state. Do not also call `session.update()` or
   `session.captureState()` elsewhere.
+- The scope updates its session only while the game loop runs. Pausing the
+  engine, including when the app goes to the background with Flame's default
+  `pauseWhenBackgrounded`, stops the session, and after the
+  [idle timeout](https://pub.dev/packages/maratus#timeouts) its peers drop it. On
+  a host, every client leaves. To pause a game for everyone, replicate a paused
+  state and stop gameplay while the engine keeps running.
 - Bind RPC handlers and properties in `onNetworkAttach`. Bindings are disposed
   on removal and recreated on remount. Check `isNetworkReady` before using the
   component's session in gameplay code.
