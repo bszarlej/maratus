@@ -125,9 +125,37 @@ Drain `session.poll()` during updates to handle lifecycle events and errors:
 other clients, but membership events describe only other clients. Use
 `session.isReady(peer)` to check a remote peer's readiness.
 
-Configure `SessionTimeouts` for handshake, initialization, and optional idle
-timeouts. `session.diagnostics` reports traffic, queue depths, latency, the
-host's time, and replication activity.
+`session.diagnostics` reports traffic, queue depths, latency, the host's time,
+and replication activity.
+
+### Timeouts
+
+`SessionTimeouts` bounds how long a client may take to be accepted
+(`handshake`, 10 seconds) and to load the host's entities (`bootstrap`, 30
+seconds), and how long a session waits for any message from an accepted peer
+(`idle`, 10 seconds). Each side pings the other every `pingInterval`, one second
+by default, so a peer that keeps calling `update()` is never idle. A peer whose
+connection broke without closing, such as a phone that lost its signal, is
+dropped with `DisconnectReason.timeout` once the idle timeout passes, whichever
+transport carries it.
+
+The idle timeout also drops a peer that stops calling `update()`: a client whose
+game loop pauses for longer is dropped, and a host that pauses loses its
+clients. To pause a game for everyone, keep updating the session and pause the
+gameplay instead. Applications that suspend a session on purpose can lengthen
+the timeout or disable it:
+
+```dart
+final session = MultiplayerSession(
+  schema: schema,
+  timeouts: const SessionTimeouts(idle: Duration(seconds: 30)),
+  // Or `SessionTimeouts(idle: null)` to wait as long as the transport stays
+  // open.
+);
+```
+
+The ping interval must be shorter than the idle timeout. To send no pings, with
+`pingInterval: null`, also disable the idle timeout.
 
 ### Host time
 

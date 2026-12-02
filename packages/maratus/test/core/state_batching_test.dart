@@ -129,8 +129,12 @@ final class _Harness {
       network.host(outgoingLimits: hostOutgoingLimits),
       schema,
     );
-    host = MultiplayerSession(schema: schema, clock: clock, pingInterval: null)
-      ..host(hostPeer);
+    host = MultiplayerSession(
+      schema: schema,
+      clock: clock,
+      timeouts: const SessionTimeouts(idle: null),
+      pingInterval: null,
+    )..host(hostPeer);
     addTearDown(host.close);
     sources = [
       for (var i = 1; i <= entityCount; i++)
@@ -157,6 +161,7 @@ final class _Harness {
     client = MultiplayerSession(
       schema: schema,
       clock: clock,
+      timeouts: const SessionTimeouts(idle: null),
       pingInterval: null,
       onMessage: (_, envelope) {
         if (envelope.message case final StateMessage state) observed.add(state);
@@ -382,6 +387,7 @@ void main() {
     final observer = MultiplayerSession(
       schema: harness.schema,
       clock: harness.clock,
+      timeouts: const SessionTimeouts(idle: null),
       pingInterval: null,
     )..join(observerPeer);
     addTearDown(observer.close);

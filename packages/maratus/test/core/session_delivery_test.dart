@@ -121,6 +121,7 @@ final class _Harness {
     final session = MultiplayerSession(
       schema: schema.schema,
       clock: clock,
+      timeouts: const SessionTimeouts(idle: null),
       pingInterval: null,
     );
     if (peer.isHost) {
@@ -172,7 +173,7 @@ final class _RawHost {
       clock: clock,
       pingInterval: null,
       pendingDeliveryLimits: pendingDeliveryLimits,
-      timeouts: const SessionTimeouts(bootstrap: _timeout),
+      timeouts: const SessionTimeouts(bootstrap: _timeout, idle: null),
       onMessage: (_, envelope) => states.add(envelope.message as StateMessage),
     )..join(network.connect());
     entity = client.staticEntity(schema.board);

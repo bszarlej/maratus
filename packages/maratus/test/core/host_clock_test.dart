@@ -62,6 +62,9 @@ final class _Harness {
     final session = MultiplayerSession(
       schema: schema,
       clock: clock,
+      timeouts: pingInterval == null
+          ? const SessionTimeouts(idle: null)
+          : const SessionTimeouts(),
       pingInterval: pingInterval,
     );
     addTearDown(session.close);

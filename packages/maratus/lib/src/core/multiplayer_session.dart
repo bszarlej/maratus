@@ -39,15 +39,15 @@ part '../replication/spawn_replicator.dart';
 part '../replication/state_replicator.dart';
 part '../replication/visibility.dart';
 
-/// How long a session waits for each stage of joining, and optionally for
-/// an accepted peer that has gone quiet.
+/// How long a session waits for each stage of joining, and for an accepted
+/// peer that has gone quiet.
 final class SessionTimeouts {
-  /// Creates timeouts for the [handshake], the [bootstrap], and an optional
-  /// [idle] connection.
+  /// Creates timeouts for the [handshake], the [bootstrap], and an [idle]
+  /// connection.
   const SessionTimeouts({
     this.handshake = const Duration(seconds: 10),
     this.bootstrap = const Duration(seconds: 30),
-    this.idle,
+    this.idle = const Duration(seconds: 10),
   });
 
   /// How long a client may take from starting to join until the host
@@ -62,14 +62,18 @@ final class SessionTimeouts {
   final Duration bootstrap;
 
   /// How long a session waits for any message from an accepted peer before
-  /// dropping it with [DisconnectReason.timeout], or `null`, the default,
-  /// to wait as long as its transport stays open.
+  /// dropping it with [DisconnectReason.timeout], 10 seconds by default, or
+  /// `null` to wait as long as its transport stays open.
   ///
   /// Each peer pings the other at its [MultiplayerSession.pingInterval], so
-  /// an updating peer is never idle. This detects a peer that stopped
-  /// updating, or whose connection broke without closing. A host that
-  /// pauses for longer loses its clients. Requires a ping interval shorter
-  /// than this timeout.
+  /// an updating peer is never idle. This detects a peer whose connection
+  /// broke without closing, such as a phone that lost its signal, which
+  /// some transports would otherwise report only minutes later. It also
+  /// detects a peer that stopped calling [MultiplayerSession.update], for
+  /// example because its game loop is paused or its app is suspended: a
+  /// client that pauses for longer is dropped, and a host loses its clients.
+  /// Applications that pause on purpose need a longer timeout, or `null`.
+  /// Requires a ping interval shorter than this timeout.
   final Duration? idle;
 }
 
@@ -112,9 +116,8 @@ typedef SessionMessageHandler =
 /// Once a connection is accepted, each side pings the other at
 /// [pingInterval] to measure the round trip, which [diagnostics] reports
 /// with the session's traffic, queues, and resources. A client also
-/// estimates the host's clock from the host's answers, as [hostTime]. With
-/// [SessionTimeouts.idle], a peer that sends nothing for that long is
-/// dropped.
+/// estimates the host's clock from the host's answers, as [hostTime]. A peer
+/// that sends nothing for [SessionTimeouts.idle] is dropped.
 ///
 /// Reliable control changes are ordered by a single [revision] that the host
 /// advances. The host welcomes a client with the revision of its baseline,
@@ -162,8 +165,8 @@ final class MultiplayerSession {
   /// [bindSpawn], and synchronized properties [EntityAttachment.synchronize].
   /// All [timeouts] must be positive, as must all [pendingRpcLimits],
   /// [pendingDeliveryLimits], [stateBackpressure], and a [pingInterval], or an
-  /// [ArgumentError] is thrown. An idle timeout also requires a shorter
-  /// [pingInterval].
+  /// [ArgumentError] is thrown. An idle timeout, which is on by default, also
+  /// requires a shorter [pingInterval]; disable it to send no pings.
   MultiplayerSession({
     required ProtocolSchema schema,
     MonotonicClock clock = const SystemClock(),
@@ -196,7 +199,8 @@ final class MultiplayerSession {
       throw ArgumentError.value(
         ping,
         'pingInterval',
-        'must be shorter than the idle timeout',
+        'must be shorter than the idle timeout; set SessionTimeouts.idle to '
+            'null to disable it',
       );
     }
     if (stateBackpressure.maxMessages <= 0 || stateBackpressure.maxBytes <= 0) {
@@ -242,7 +246,8 @@ final class MultiplayerSession {
   late final _delivery = _SessionDelivery(this);
   late final _batches = _StateBatches(this);
 
-  /// How long this session waits for each stage of joining.
+  /// How long this session waits for each stage of joining, and for an
+  /// accepted peer that has gone quiet.
   final SessionTimeouts timeouts;
 
   /// Bounds local RPCs waiting for an attached entity's update boundary.

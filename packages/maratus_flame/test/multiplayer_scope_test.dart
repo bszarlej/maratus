@@ -883,26 +883,45 @@ void main() {
     expect(freshComponent.received, [2]);
   });
 
-  test('pausing leaves ready peers connected and defers gameplay', () async {
+  test(
+    'a short pause leaves ready peers connected and defers gameplay',
+    () async {
+      final harness = _Harness();
+      final game = await _game();
+      final scope = MultiplayerScope(session: harness.host);
+      final component = _Probe(harness.entity, harness.rpc);
+      await _mount(game, game, scope);
+      await _mount(game, scope, component);
+      final captures = component.captures;
+      game.pauseEngine();
+      harness.send(9);
+      harness.clock.advance(const Duration(seconds: 5));
+      harness.client.update();
+
+      expect(component.received, isEmpty);
+      expect(component.captures, captures);
+      expect(harness.client.state, SessionState.ready);
+      game.resumeEngine();
+      game.update(0);
+      expect(component.received, [9]);
+      expect(component.captures, captures + 1);
+    },
+  );
+
+  test('a host paused past the idle timeout loses its clients', () async {
     final harness = _Harness();
     final game = await _game();
     final scope = MultiplayerScope(session: harness.host);
-    final component = _Probe(harness.entity, harness.rpc);
     await _mount(game, game, scope);
-    await _mount(game, scope, component);
-    final captures = component.captures;
     game.pauseEngine();
-    harness.send(9);
-    harness.clock.advance(const Duration(minutes: 1));
+    harness.clock.advance(const Duration(seconds: 10));
     harness.client.update();
 
-    expect(component.received, isEmpty);
-    expect(component.captures, captures);
-    expect(harness.client.state, SessionState.ready);
+    expect(harness.client.disconnectReason, DisconnectReason.timeout);
+    harness.clock.advance(Duration.zero);
     game.resumeEngine();
     game.update(0);
-    expect(component.received, [9]);
-    expect(component.captures, captures + 1);
+    expect(harness.host.peers, isEmpty);
   });
 
   test('a joining client times out while the host game is paused', () async {
