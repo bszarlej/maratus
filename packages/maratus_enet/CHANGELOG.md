@@ -1,3 +1,8 @@
+## 0.1.3
+
+ - **FEAT**: limit connection bandwidth. ([67d16e41](https://github.com/bszarlej/maratus/commit/67d16e413ce209f5bb33f3914052fdccf4036ce4))
+ - **FEAT**: configure the packet throttle. ([a4a1c5cd](https://github.com/bszarlej/maratus/commit/a4a1c5cdea59539a9368734dea276b5ef63b100a))
+
 ## 0.1.2
 
  - Update a dependency to the latest release.

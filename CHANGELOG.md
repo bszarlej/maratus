@@ -3,6 +3,62 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## 2026-12-08
+
+### Changes
+
+---
+
+Packages with breaking changes:
+
+ - [`maratus` - `v0.5.0`](#maratus---v050)
+ - [`maratus_flame` - `v0.2.0`](#maratus_flame---v020)
+
+Packages with other changes:
+
+ - [`maratus_enet` - `v0.1.3`](#maratus_enet---v013)
+ - [`maratus_webrtc` - `v0.1.3`](#maratus_webrtc---v013)
+ - [`maratus_annotations` - `v0.1.5`](#maratus_annotations---v015)
+ - [`maratus_generator` - `v0.1.5`](#maratus_generator---v015)
+
+Packages with dependency updates only:
+
+> Packages listed below depend on other packages in this workspace that have had changes. Their versions have been incremented to bump the minimum dependency versions of the packages they depend upon in this project.
+
+ - `maratus_annotations` - `v0.1.5`
+ - `maratus_generator` - `v0.1.5`
+
+---
+
+#### `maratus` - `v0.5.0`
+
+ - **FIX**: let a resumed client keep its owner-written values. ([fce852e2](https://github.com/bszarlej/maratus/commit/fce852e2a3f6ed639ebf1afa036651a16c5085cf))
+ - **FIX**: let a new writer continue from the values it received. ([b05fba93](https://github.com/bszarlej/maratus/commit/b05fba93cd1e911c37d85b5af413e8b4384ab469))
+ - **FEAT**: rate limit client RPCs and state. ([ab8d801b](https://github.com/bszarlej/maratus/commit/ab8d801b7c12ed91e6b4066433bbf7057f7489fd))
+ - **DOCS**: describe ownership transfers. ([8c45bb40](https://github.com/bszarlej/maratus/commit/8c45bb40e59331a5c5de994a09d30f67a9507c21))
+ - **DOCS**: remove chat example reference. ([65563349](https://github.com/bszarlej/maratus/commit/655633495610c72b60e644bf377dbff01e6c0eeb))
+ - **BREAKING** **FEAT**: resume a session after a short connection loss. ([ab64fb50](https://github.com/bszarlej/maratus/commit/ab64fb507a68f3c0d5598126c4995c3346240309))
+ - **BREAKING** **FEAT**: detect broken connections by default. ([cff6bef3](https://github.com/bszarlej/maratus/commit/cff6bef3c94fe406bedd57bf3171f8f75334b4b2))
+ - **BREAKING** **FEAT**: synchronize clients with the host's clock. ([95e8c172](https://github.com/bszarlej/maratus/commit/95e8c1720070756d1ee5b10e83222458be08d8de))
+ - **BREAKING** **FEAT**: transfer entity ownership at runtime. ([de43f57d](https://github.com/bszarlej/maratus/commit/de43f57d557f04033abb4922983e1f0fdd075d71))
+ - **BREAKING** **FEAT**: add ownership transfer protocol messages. ([b7901279](https://github.com/bszarlej/maratus/commit/b7901279adafd1a6878d06b0958d6cc29993e4c9))
+
+#### `maratus_flame` - `v0.2.0`
+
+ - **FIX**: follow ownership transfers in proximity visibility. ([46e8c398](https://github.com/bszarlej/maratus/commit/46e8c398333de83ace6def86157a46b1ad7720e8))
+ - **DOCS**: describe ownership transfers. ([8c45bb40](https://github.com/bszarlej/maratus/commit/8c45bb40e59331a5c5de994a09d30f67a9507c21))
+ - **BREAKING** **FEAT**: detect broken connections by default. ([cff6bef3](https://github.com/bszarlej/maratus/commit/cff6bef3c94fe406bedd57bf3171f8f75334b4b2))
+
+#### `maratus_enet` - `v0.1.3`
+
+ - **FEAT**: limit connection bandwidth. ([67d16e41](https://github.com/bszarlej/maratus/commit/67d16e413ce209f5bb33f3914052fdccf4036ce4))
+ - **FEAT**: configure the packet throttle. ([a4a1c5cd](https://github.com/bszarlej/maratus/commit/a4a1c5cdea59539a9368734dea276b5ef63b100a))
+
+#### `maratus_webrtc` - `v0.1.3`
+
+ - **FIX**: silence unused linker flag warnings in native builds. ([19913bdc](https://github.com/bszarlej/maratus/commit/19913bdc3441bedb54b6c8ef5045a2d73c336d54))
+
+
 ## 2026-11-20
 
 ### Changes

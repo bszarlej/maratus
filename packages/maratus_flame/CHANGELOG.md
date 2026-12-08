@@ -1,3 +1,11 @@
+## 0.2.0
+
+> Note: This release has breaking changes.
+
+ - **FIX**: follow ownership transfers in proximity visibility. ([46e8c398](https://github.com/bszarlej/maratus/commit/46e8c398333de83ace6def86157a46b1ad7720e8))
+ - **DOCS**: describe ownership transfers. ([8c45bb40](https://github.com/bszarlej/maratus/commit/8c45bb40e59331a5c5de994a09d30f67a9507c21))
+ - **BREAKING** **FEAT**: detect broken connections by default. ([cff6bef3](https://github.com/bszarlej/maratus/commit/cff6bef3c94fe406bedd57bf3171f8f75334b4b2))
+
 ## 0.1.5
 
  - **FEAT**: add a proximity visibility component. ([52cb1587](https://github.com/bszarlej/maratus/commit/52cb158718232a96dd3673c59184666e8c57edac))

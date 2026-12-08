@@ -1,3 +1,7 @@
+## 0.1.5
+
+ - Update a dependency to the latest release.
+
 ## 0.1.4
 
  - **FEAT**: apply interpolated fields through their setters. ([297866f6](https://github.com/bszarlej/maratus/commit/297866f66e0038036d6eb7e3684ebc76ce68d932))
