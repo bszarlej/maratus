@@ -1,3 +1,7 @@
+## 0.1.5
+
+ - Update a dependency to the latest release.
+
 ## 0.1.4
 
  - **FEAT**: add SyncedField.applyInterpolated. ([670a89d2](https://github.com/bszarlej/maratus/commit/670a89d2446845cb35eced0c5cae7e83eddee3ef))
