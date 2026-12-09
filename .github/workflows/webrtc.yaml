@@ -1,8 +1,8 @@
 name: WebRTC
 
 # Runs only when the WebRTC package, the core API it builds on, or this
-# workflow changes. The CI workflow still analyzes and tests maratus_webrtc on
-# Linux as part of the whole workspace.
+# workflow changes, ignoring Markdown. The CI workflow still analyzes and
+# tests maratus_webrtc on Linux as part of the whole workspace.
 on:
   push:
     branches: [master]
@@ -11,12 +11,14 @@ on:
       - packages/maratus/pubspec.yaml
       - packages/maratus_webrtc/**
       - .github/workflows/webrtc.yaml
+      - '!**.md'
   pull_request:
     paths:
       - packages/maratus/lib/**
       - packages/maratus/pubspec.yaml
       - packages/maratus_webrtc/**
       - .github/workflows/webrtc.yaml
+      - '!**.md'
   workflow_dispatch:
 
 permissions:
