@@ -1,0 +1,31 @@
+name: Conventional commits
+
+# Pull requests are squash-merged with their title as the commit subject, and
+# Melos builds the changelogs from commit subjects.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: conventional-commits-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check pull request title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          PATTERN: '^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([a-z0-9_-]+(, ?[a-z0-9_-]+)*\))?!?: [^A-Z].*$'
+        run: |
+          if [[ ! "$TITLE" =~ $PATTERN ]]; then
+            echo "::error title=Pull request title is not conventional::$TITLE"
+            echo 'Expected "type(scope): subject" with an optional scope and "!", for example "feat(maratus): add snapshots" or "docs: fix a link".'
+            exit 1
+          fi
+          echo "Title: $TITLE"
