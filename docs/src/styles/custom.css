@@ -1,0 +1,54 @@
+:root {
+  --sl-color-accent-low: #123333;
+  --sl-color-accent: #38a59d;
+  --sl-color-accent-high: #a9e3dd;
+  --sl-content-width: 48rem;
+  --sl-text-body: 1rem;
+  --sl-line-height: 1.75;
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: #e2f4f0;
+  --sl-color-accent: #18776e;
+  --sl-color-accent-high: #114c47;
+}
+
+.hero h1 {
+  letter-spacing: -0.035em;
+}
+
+.hero .tagline {
+  max-width: 38rem;
+  text-wrap: pretty;
+}
+
+.sl-markdown-content :is(h2, h3) {
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.sl-markdown-content table {
+  font-size: 0.9375rem;
+}
+
+.sl-markdown-content th {
+  background: var(--sl-color-gray-6);
+}
+
+.sl-markdown-content td,
+.sl-markdown-content th {
+  padding: 0.75rem;
+  vertical-align: top;
+}
+
+.card {
+  border-radius: 0.6rem;
+}
+
+.sl-link-card .icon {
+  display: none;
+}
+
+.expressive-code .frame {
+  border-radius: 0.5rem;
+}
