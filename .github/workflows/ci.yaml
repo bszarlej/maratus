@@ -1,9 +1,27 @@
 name: CI
 
+# Skips changes that cannot affect the packages: Markdown, the docs site, and
+# workflows that this one does not run.
 on:
   push:
     branches: [master]
+    paths-ignore:
+      - '**.md'
+      - docs/**
+      - .github/ISSUE_TEMPLATE/**
+      - .github/workflows/docs.yaml
+      - .github/workflows/enet.yaml
+      - .github/workflows/release-*.yaml
+      - .github/workflows/webrtc.yaml
   pull_request:
+    paths-ignore:
+      - '**.md'
+      - docs/**
+      - .github/ISSUE_TEMPLATE/**
+      - .github/workflows/docs.yaml
+      - .github/workflows/enet.yaml
+      - .github/workflows/release-*.yaml
+      - .github/workflows/webrtc.yaml
   workflow_dispatch:
 
 permissions:
