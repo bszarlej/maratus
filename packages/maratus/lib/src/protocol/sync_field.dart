@@ -7,8 +7,9 @@ enum FieldWriter {
   /// The entity's authority, which the host can transfer to another peer.
   authority('authority'),
 
-  /// The entity's owner, which controls its input and never changes, so
-  /// input such as movement axes can travel as state.
+  /// The entity's owner, which controls its input, so input such as movement
+  /// axes can travel as state. The host can transfer the ownership to another
+  /// peer, and the field's writer moves with it.
   owner('owner');
 
   const FieldWriter(this.code);
