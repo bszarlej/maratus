@@ -12,52 +12,61 @@
 
 # maratus_annotations
 
-Annotations for declaring RPC handlers, synchronized fields, spawn types, and
-value codecs in [maratus](https://pub.dev/packages/maratus). Use with
-[`maratus_generator`](https://pub.dev/packages/maratus_generator) to generate
-protocol registration and entity bindings. Both packages work with pure Dart;
-Flame components also receive typed RPC senders.
+Annotations that describe the networked parts of your classes for
+[maratus](https://pub.dev/packages/maratus): RPC handlers, synchronized fields,
+spawn types, predictions, and value codecs.
+[`maratus_generator`](https://pub.dev/packages/maratus_generator) turns them
+into protocol declarations and binding code. Both work with plain Dart classes
+and Flame components; Flame components also get typed RPC senders.
 
 ## Installation
 
-```sh
-dart pub add maratus maratus_annotations dev:maratus_generator dev:build_runner
-```
-
-For a Flame project:
+For a Flame game:
 
 ```sh
 flutter pub add maratus_flame maratus_annotations dev:maratus_generator dev:build_runner
 ```
 
-Follow the [generator setup and example](https://pub.dev/packages/maratus_generator)
-to add a generated part, register the protocol, and bind entities.
+For a Dart program without Flame:
+
+```sh
+dart pub add maratus maratus_annotations dev:maratus_generator dev:build_runner
+```
+
+The [code generation guide](https://maratus-dart.dev/integrations/code-generation/)
+shows how to annotate a class, generate the code, and use it.
 
 ## Annotations
 
-| Annotation | On | Declares |
-| ---------- | -- | -------- |
-| `@Networked` | Class | Protocol handles and bindings; optional spawn type and synchronization timing. |
-| `@RpcMethod` | Method | RPC identifier, caller permissions, routing, and delivery settings. |
-| `@SyncedField` | Field or getter | Field identifier, sampling, delivery, and optional interpolation. |
-| `@Prediction` | Static method | Client-side prediction of a `@SyncedField` member: the input stream, and the step that the generated code runs every frame. |
-| `@NetworkCodec` | Class | A `ValueCodec` with an explicit descriptor. |
-| `@WireKey` | Field | A stable key in a generated data codec. |
-| `@Range` | Parameter, field, or getter | Inclusive numeric bounds. |
-| `@MaxLength` | Parameter, field, or getter | Maximum string or list length. |
-| `@UseCodec` | Parameter, field, or getter | A custom const codec for the declared type. |
+| Annotation | Put it on | What it declares |
+| ---------- | --------- | ---------------- |
+| `@Networked` | A class | That the class has generated network code, and optionally its spawn type and sync timing. |
+| `@RpcMethod` | A method | An RPC that runs this method. |
+| `@SyncedField` | A field or getter | A synchronized field. |
+| `@Prediction` | A static method | The step of a client-side prediction, and its input stream. |
+| `@NetworkCodec` | A class | A generated codec for sending the class's values. |
+| `@WireKey` | A field of a `@NetworkCodec` class | The stable name of the field on the network. |
+| `@Range` | A parameter, field, or getter | The lowest and highest allowed number, inclusive. |
+| `@MaxLength` | A parameter, field, or getter | The longest allowed string or list. |
+| `@UseCodec` | A parameter, field, or getter | A constant codec to use instead of the generated one. |
 
-RPCs default to any caller, the host target, no local execution, and reliable
-delivery on channel zero. Synchronized fields default to `SyncMode.onChange`
-with reliable delivery on channel zero. The inputs of a prediction also default
-to reliable delivery on channel zero, and their tick is required. Set caller
-permissions explicitly when an RPC should be restricted to an entity's owner,
-authority, or the host.
+RPCs default to any sender, the host as the receiver, no local execution, and
+reliable delivery on channel 0. Synchronized fields default to
+`SyncMode.onChange`, written by the entity's authority, with reliable delivery
+on channel 0. Set `caller` explicitly when only an entity's owner, its
+authority, or the host should send an RPC.
 
-Built-in codecs cover `bool`, `int`, `double`, `String`, lists, and nullable
-types. Strings and lists default to a maximum length of 256. Other types need
-`@NetworkCodec` or `@UseCodec`; a custom codec cannot be combined with `@Range`
-or `@MaxLength` on the same value.
+The generator picks a codec for `bool`, `int`, `double`, `String`, enums,
+lists, nullable types, and classes annotated with `@NetworkCodec`. Strings and
+lists hold at most 256 items unless you set `@MaxLength`. For any other type,
+add `@UseCodec` with a constant codec, which cannot be combined with `@Range`
+or `@MaxLength`.
+
+## Documentation
+
+- [Annotation reference, with every parameter and default](https://maratus-dart.dev/reference/annotations/)
+- [Code generation guide](https://maratus-dart.dev/integrations/code-generation/)
+- [API reference](https://pub.dev/documentation/maratus_annotations/latest/)
 
 ## License
 
