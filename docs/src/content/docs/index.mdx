@@ -1,0 +1,62 @@
+---
+title: maratus
+description: Godot-inspired multiplayer for Dart and Flame.
+template: splash
+hero:
+  tagline: Add multiplayer to your Dart and Flame games. Start with two peers in one program, add players, then take your game online.
+  image:
+    light: ../../assets/mark-light.svg
+    dark: ../../assets/mark-dark.svg
+  actions:
+    - text: Build your first session
+      link: /first-session/
+    - text: Install maratus
+      link: /getting-started/
+      variant: minimal
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+## What maratus does
+
+maratus keeps the players of a game in sync. You declare what travels over the
+network: the objects that exist on every player's device, the messages players
+send, and the values that must match everywhere. maratus takes care of
+connecting players, letting them join a running game, checking who may do
+what, and delivering the messages.
+
+Start with the tutorials. The first two run in a single Dart program, so you
+need no server or game engine. The third builds a small Flame game.
+
+<CardGrid>
+	<LinkCard title="Your first session" description="Run a host and a client in one program, and send your first messages." href="/first-session/" />
+	<LinkCard title="Replicate a player" description="Give each client a player, check its actions on the host, and keep its energy in sync." href="/tutorials/replicated-player/" />
+	<LinkCard title="Build a Flame game" description="Steer a square with the arrow keys, and let code generation write the networking code." href="/tutorials/flame-game/" />
+</CardGrid>
+
+## Build on the basics
+
+<CardGrid>
+	<Card title="Understand the design" icon="seti:dart">
+		Learn the main parts of maratus, and the roles of host, owner, and authority.
+		[Read the concepts](/concepts/overview/).
+	</Card>
+	<Card title="Use Flame" icon="puzzle">
+		Add a scope that runs the session, and a spawner that creates components on every peer.
+		[Connect your game](/integrations/flame/).
+	</Card>
+	<Card title="Take it online" icon="random">
+		Compare WebSocket, ENet, and WebRTC, and pick the one that fits your platforms.
+		[Choose a transport](/transports/).
+	</Card>
+	<Card title="Handle real networks" icon="approve-check">
+		Smooth movement, predict local input, and keep players through brief disconnects.
+		[Find a guide](/guides/).
+	</Card>
+</CardGrid>
+
+## Look up a detail
+
+Use the [API reference](/reference/api/) for types and parameters, the
+[annotation reference](/reference/annotations/) for code generation, or the
+[runnable examples](/examples/) to see a feature in action.

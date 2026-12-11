@@ -46,21 +46,24 @@ Requires Dart `>=3.11.0 <4.0.0`. Flame integration also requires Flutter
 | [maratus_annotations](packages/maratus_annotations) | [![pub version](https://img.shields.io/pub/v/maratus_annotations.svg)](https://pub.dev/packages/maratus_annotations) | Annotations for networked classes and data codecs. |
 | [maratus_generator](packages/maratus_generator) | [![pub version](https://img.shields.io/pub/v/maratus_generator.svg)](https://pub.dev/packages/maratus_generator) | Generates protocol registrations, bindings, RPC senders, and codecs. Development dependency. |
 
-Start with the [Flame setup guide](packages/maratus_flame/README.md) or the
-[core API guide](packages/maratus/README.md). Protocols use explicit identifiers
-and typed codecs, registered by hand or through code generation.
+Start with the [documentation](https://maratus-dart.dev/getting-started/):
+run [your first session](https://maratus-dart.dev/first-session/), then
+[replicate a player](https://maratus-dart.dev/tutorials/replicated-player/).
+For Flame, [build a Flame game](https://maratus-dart.dev/tutorials/flame-game/)
+step by step, or see the
+[Flame integration guide](https://maratus-dart.dev/integrations/flame/).
 
 ## Transports
 
 | Transport | Host / client platforms | Delivery | Connection setup |
 | --------- | ----------------------- | -------- | ---------------- |
 | WebSocket | Desktop and mobile hosts and clients; browser clients | Reliable, ordered; one channel | Reachable TCP endpoint; `wss:` for HTTPS browser apps. |
-| ENet | Desktop and mobile hosts and clients | Reliable and unreliable; independent channels | Reachable UDP endpoint. |
+| ENet | Desktop and mobile hosts and clients | Reliable and unreliable; independent channels | Reachable IPv4 UDP endpoint. |
 | WebRTC | Desktop, mobile, and browser hosts and clients | Reliable and unreliable; independent channels | Signaling service; STUN/TURN servers for connections across networks. |
 
 RPCs and synchronized fields select their delivery mode and channel. Session
 control, spawning, and initial snapshots remain reliable. See the
-[delivery guide](packages/maratus/README.md#delivery) and each transport's README
+[delivery guide](https://maratus-dart.dev/guides/delivery/) and each transport's guide
 for configuration and platform requirements.
 
 ## Examples
