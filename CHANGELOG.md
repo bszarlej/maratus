@@ -3,6 +3,27 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## 2026-12-11
+
+### Changes
+
+---
+
+Packages with breaking changes:
+
+ - There are no breaking changes in this release.
+
+Packages with other changes:
+
+ - [`maratus_enet` - `v0.1.4`](#maratus_enet---v014)
+
+---
+
+#### `maratus_enet` - `v0.1.4`
+
+ - **FIX**: service a client only once its dial starts ([#65](https://github.com/bszarlej/maratus/issues/65)). ([c220e4ca](https://github.com/bszarlej/maratus/commit/c220e4cabc1f86cd95eddf8c8e86b0aadc475546))
+
+
 ## 2026-12-08
 
 ### Changes
