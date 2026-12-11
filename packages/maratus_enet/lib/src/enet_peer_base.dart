@@ -123,8 +123,9 @@ final class EnetPeerBase implements MultiplayerPeer {
     if (!isHost) {
       _connecting = true;
       _connectTimer = clock.schedule(connectTimeout, connectFailed);
+    } else {
+      _scheduleService();
     }
-    _scheduleService();
   }
 
   final EnetDriver _driver;
@@ -223,6 +224,9 @@ final class EnetPeerBase implements MultiplayerPeer {
       final peer = _driver.connect(address, port, channelCount * 3);
       _dialPeer = peer;
       _nativePeers.add(peer);
+      // A client socket stays unbound until ENet first sends, and servicing an
+      // unbound socket fails on Windows, so service starts with the dial.
+      _scheduleService();
     } on Object {
       connectFailed();
     }

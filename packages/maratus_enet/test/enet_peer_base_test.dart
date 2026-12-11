@@ -914,6 +914,20 @@ void main() {
     },
   );
 
+  test('client services the native host only once its dial starts', () {
+    final h = harness(isHost: false);
+    h.driver.throwPoll = true;
+    h.clock.advance(const Duration(milliseconds: 10));
+    expect(h.driver.pollCalls, 0);
+    expect(h.peer.poll(), isNull);
+
+    h.driver.throwPoll = false;
+    h.peer.startConnect('localhost', 1234);
+    final connection = h.open();
+    expect(connection.isOpen, isTrue);
+    expect(h.driver.pollCalls, greaterThan(0));
+  });
+
   test('client connection times out using the injected clock', () {
     final h = harness(isHost: false);
     h.peer.startConnect('localhost', 1234);
