@@ -8,6 +8,7 @@
 
 <p align="center">
   <a title="Pub" href="https://pub.dev/packages/maratus_generator" ><img alt="pub version" src="https://img.shields.io/pub/v/maratus_generator.svg"></a>
+  <a title="Documentation" href="https://maratus-dart.dev"><img alt="documentation" src="https://img.shields.io/badge/docs-maratus--dart.dev-blue.svg"/></a>
 </p>
 
 # maratus_generator
