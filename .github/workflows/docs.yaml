@@ -1,0 +1,98 @@
+name: docs
+
+on:
+  # Every master push builds; the release commit also deploys, so the site
+  # describes the versions on pub.dev.
+  push:
+    branches: [master]
+  pull_request:
+    paths: ['docs/**', '.github/workflows/docs.yaml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Superseded pull request runs are cancelled. Runs on master each get their own
+# group, so a queued release run is never replaced by a later push.
+concurrency:
+  group: docs-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  # Runs npm and the site build without access to the deploy secrets.
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: docs
+    env:
+      DEPLOY: ${{ github.ref == 'refs/heads/master' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, 'chore(release)'))) }}
+    outputs:
+      deploy: ${{ env.DEPLOY }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+      - run: npm ci
+      - run: npm run check
+
+      - uses: actions/upload-artifact@v7
+        if: env.DEPLOY == 'true'
+        with:
+          name: site
+          path: docs/dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  # Holds the deploy secrets and runs no project or npm code.
+  deploy:
+    needs: build
+    if: needs.build.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    environment: docs
+    # Deploys one at a time; a newer pending deploy replaces an older one,
+    # since it ships a later master.
+    concurrency:
+      group: docs-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: site
+          path: dist
+
+      - name: Configure SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          {
+            echo 'Host docs'
+            echo "  HostName $DEPLOY_HOST"
+            echo "  User $DEPLOY_USER"
+            echo "  Port ${DEPLOY_PORT:-22}"
+            echo '  IdentityFile ~/.ssh/deploy_key'
+            echo '  IdentitiesOnly yes'
+            echo '  StrictHostKeyChecking yes'
+          } > ~/.ssh/config
+
+      - name: Deploy
+        env:
+          RELEASE: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          rsync -az --delete dist/ "docs:/srv/maratus-docs/releases/$RELEASE/"
+          ssh docs "set -e
+            cd /srv/maratus-docs
+            ln -sfn releases/$RELEASE current.next
+            mv -Tf current.next current
+            ls -1dt releases/* | tail -n +6 | xargs -r rm -rf"
