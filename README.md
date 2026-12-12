@@ -8,6 +8,7 @@
 
 <p align="center">
   <a title="CI" href="https://github.com/bszarlej/maratus/actions/workflows/ci.yaml"><img alt="CI" src="https://github.com/bszarlej/maratus/actions/workflows/ci.yaml/badge.svg"/></a>
+  <a title="Documentation" href="https://maratus-dart.dev"><img alt="documentation" src="https://img.shields.io/badge/docs-maratus--dart.dev-blue.svg"/></a>
   <a title="Melos" href="https://github.com/invertase/melos"><img alt="maintained with melos" src="https://img.shields.io/badge/maintained%20with-melos-f700ff.svg"/></a>
 </p>
 
