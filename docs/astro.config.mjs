@@ -9,6 +9,7 @@ export default defineConfig({
 			title: 'maratus',
 			description: 'Godot-inspired multiplayer for Dart and Flame.',
 			customCss: ['./src/styles/custom.css'],
+			routeMiddleware: './src/routeData.ts',
 			logo: {
 				light: './src/assets/mark-light.svg',
 				dark: './src/assets/mark-dark.svg',
